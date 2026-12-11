@@ -33,6 +33,15 @@ const contribute: PluginServerContribution = (server: PluginServerContext) => {
   const store = new SuperagentStore();
   let stopping = false;
   let cleanupPromise: Promise<void> | null = null;
+  const activeHooks = new Set<Promise<unknown>>();
+  const trackHook = <T>(run: () => Promise<T>): Promise<T> => {
+    if (stopping) return Promise.resolve() as Promise<T>;
+    const promise = run();
+    activeHooks.add(promise);
+    const release = () => activeHooks.delete(promise);
+    void promise.then(release, release);
+    return promise;
+  };
   const settings = server.registerSettings(superagentSettings);
   const engine = new SuperagentEngine(store, settings);
   engine.setNotifications(server.notifications);
@@ -166,18 +175,18 @@ const contribute: PluginServerContribution = (server: PluginServerContext) => {
   const unsubSettings = settings.subscribe(onSettings);
 
   const hooks = [
-    server.addHook("agent.open.before", async ({ request }, ctx) => { engine.prime(ctx.paseo); return agentToolTransform(request); }),
-    server.addHook("agent.permission.before", async ({ agent, request }, ctx) => {
+    server.addHook("agent.open.before", ({ request }, ctx) => trackHook(async () => { engine.prime(ctx.paseo); return agentToolTransform(request); })),
+    server.addHook("agent.permission.before", ({ agent, request }, ctx) => trackHook(async () => {
       engine.prime(ctx.paseo);
       await store.ready;
       const role = engine.orchestrationRole(agent.id), decision = orchestrationPermission(role, request);
       if (!decision) { if (role === "worker") await engine.syncWorkerPermissions(agent.id); return; }
       await ctx.paseo.agents.ref(agent.id).respondToPermission({ requestId: request.id, response: decision }).catch((e) => console.error("[superagent] permission response failed", e));
-    }),
-    server.addHook("agent.permission.after", async ({ agent, requestId, resolution }, ctx) => { engine.prime(ctx.paseo); await store.ready; await engine.workerPermissionResolved(agent.id, { requestId, resolution }); }),
-    server.addHook("agent.turn.after", async ({ agent, outcome }, ctx) => { engine.prime(ctx.paseo); await engine.onWorkerTurnAfter(agent.id, outcome); }),
-    server.addHook("agent.create.after", async (_p, ctx) => { engine.prime(ctx.paseo); }),
-    server.addHook("workspace.create.after", async (_p, ctx) => { engine.prime(ctx.paseo); }),
+    })),
+    server.addHook("agent.permission.after", ({ agent, requestId, resolution }, ctx) => trackHook(async () => { engine.prime(ctx.paseo); await store.ready; await engine.workerPermissionResolved(agent.id, { requestId, resolution }); })),
+    server.addHook("agent.turn.after", ({ agent, outcome }, ctx) => trackHook(async () => { engine.prime(ctx.paseo); await engine.onWorkerTurnAfter(agent.id, outcome); })),
+    server.addHook("agent.create.after", (_p, ctx) => trackHook(async () => { engine.prime(ctx.paseo); })),
+    server.addHook("workspace.create.after", (_p, ctx) => trackHook(async () => { engine.prime(ctx.paseo); })),
   ];
 
   return () => {
@@ -190,11 +199,13 @@ const contribute: PluginServerContribution = (server: PluginServerContext) => {
     im.setHandler(() => {});
     im.setDropHandler(() => {});
     cleanupPromise = (async () => {
+      const hooksDone = Promise.all([...activeHooks]);
       const results = await Promise.allSettled([
         startingMcp.then((endpoint) => endpoint?.stop()),
         imSyncChain.then(() => im.stopAll()),
         engine.stop(),
       ]);
+      await hooksDone;
       const failed = results.find((result) => result.status === "rejected");
       if (failed?.status === "rejected") throw failed.reason;
     })();

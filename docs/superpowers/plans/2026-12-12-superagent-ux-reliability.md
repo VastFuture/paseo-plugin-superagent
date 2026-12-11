@@ -51,9 +51,11 @@
 ## Task 5: Final review, docs, commit, push, install
 
 - [x] Run `npm test`, `npm run typecheck`, `npm run pack:check`, `git diff --check`, and document counts/log paths.
-- [ ] Run an independent read-only review and fix all P0/P1 findings.
-- [ ] Verify no secrets, placeholders, skipped tests, or unrelated changes.
-- [ ] Commit the implementation on `fix/superagent-reliability`.
-- [ ] Push the branch to its configured remote after confirming the exact branch and remote.
-- [ ] Install the current local plugin into Paseo using the repository's documented command; reload only after the package and tests pass.
-- [ ] Verify the installed plugin is running and clean up any test-only processes/resources.
+- [x] Run an independent read-only review and fix P1 cleanup hook race; retain the required old workspace behavior and fix the P2 dirty-state loss.
+- [x] Verify no secrets, placeholders, skipped tests, or unrelated changes.
+- [x] Commit the implementation on `fix/superagent-reliability`.
+- [x] Push the branch to its configured remote after confirming the exact branch and remote.
+- [ ] Install the current local plugin into Paseo using the repository's documented command; blocked by daemon `0.20.2` versus plugin requirement `>=0.20.3`.
+- [x] Verify the existing plugin is running and clean up any test-only processes/resources; existing installed commit remains `479d2f13`.
+
+审查修复（2026-12-12）：`index.server.ts` 追踪已进入的异步生命周期 hook，cleanup 与 MCP/IM/engine 停止并行启动且等待 hook 完成；cleanup 开始后新 hook 不再执行。`client/chat-tabs-store.ts` 在连续保存失败后保留 dirty，避免服务端旧快照覆盖本地标题。新增回归测试后 `npm test` 为 434/434，`npm run typecheck`、`npm run pack:check`、`git diff --check` 通过。独立审查剩余 P2（旧 workspace 保留）与需求一致，不修复。

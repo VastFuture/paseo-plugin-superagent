@@ -100,6 +100,19 @@ test("tab rename serializes with in-flight debounced saves and retains a concurr
   assert.equal(calls.at(-1).titles.a, "New");
 });
 
+test("failed tab saves keep dirty state so a stale server snapshot cannot erase a local title", async () => {
+  const h = await harness("../client/chat-tabs-store.ts", { timers: true, save: async () => ({ ok: false, error: "disk full" }) });
+  const initial = { open: ["a"], last: "a", titles: { a: "Old" } };
+  let saved = initial;
+  const render = () => h.render(() => h.exports.useChatTabs("failed-save", saved, true, false));
+  render();
+  render().update((cur) => ({ ...cur, titles: { ...cur.titles, a: "New" } }));
+  for (let i = 0; i < 6; i++) await h.flushTimers();
+  saved = { ...initial, titles: { a: "Old" } };
+  render();
+  assert.equal(render().tabs.titles.a, "New");
+});
+
 test("tabs expose a touch and keyboard rename control and use the custom title", async () => {
   const h = await harness("../client/chat-tab-bar.tsx");
   let renamed;

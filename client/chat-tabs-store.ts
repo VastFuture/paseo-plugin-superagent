@@ -29,7 +29,7 @@ function persist(hostId: string, save: Save) {
       if (++item.failures < 3) {
         if (item.retryTimer !== null) clearTimeout(item.retryTimer);
         item.retryTimer = setTimeout(() => { item.retryTimer = null; if (item.timer === null) persist(hostId, save); }, 2000);
-      } else { item.failures = 0; item.dirty = false; }
+      } else { item.failures = 0; }
     };
     const saving = (item.saving ?? Promise.resolve()).catch(() => {}).then(() => save(sent));
     item.saving = saving;

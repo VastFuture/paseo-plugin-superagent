@@ -115,6 +115,42 @@ test("cleanup waits for a late MCP listen and asynchronous IM and engine shutdow
   }
 });
 
+test("cleanup waits for an already running Worker hook", async (t) => {
+  const home = await mkdtemp(path.join(tmpdir(), "superagent-worker-hook-cleanup-"));
+  const previous = process.env.PASEO_HOME;
+  process.env.PASEO_HOME = home;
+  let releaseHook;
+  const hookGate = new Promise((resolve) => { releaseHook = resolve; });
+  let workerHook, started = false, finished = false;
+  t.mock.method(SuperagentEngine.prototype, "onWorkerTurnAfter", async function () {
+    started = true;
+    await hookGate;
+  });
+  try {
+    const { default: contribute } = await import("../index.server.ts");
+    const cleanup = contribute({
+      registerSettings: () => ({ read: async () => ({ status: "ready", values: SETTINGS_DEFAULTS }), subscribe: () => () => {} }),
+      handle: () => {}, addHook: (name, callback) => { if (name === "agent.turn.after") workerHook = callback; return () => {}; },
+    });
+    const hookRun = workerHook({ agent: { id: "worker" }, outcome: { kind: "completed" } }, { paseo: {} });
+    await Promise.resolve();
+    assert.equal(started, true);
+    const cleanupRun = cleanup().then(() => { finished = true; });
+    await new Promise(setImmediate);
+    assert.equal(finished, false);
+    releaseHook();
+    await hookRun;
+    await cleanupRun;
+    assert.equal(finished, true);
+  } finally {
+    releaseHook?.();
+    t.mock.restoreAll();
+    if (previous === undefined) delete process.env.PASEO_HOME;
+    else process.env.PASEO_HOME = previous;
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test("invalid state prevents plugin registrations and startup side effects", async () => {
   const home = await mkdtemp(path.join(tmpdir(), "superagent-entry-invalid-"));
   const previous = process.env.PASEO_HOME;
