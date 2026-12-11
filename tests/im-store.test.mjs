@@ -12,28 +12,21 @@ test("old state defaults to an empty outbox", () => {
   assert.deepEqual(SuperagentStateSchema.parse(legacy).imDeliveries, []);
 });
 
-test("upgrading a saved store marks only the records from before conversation isolation", async () => {
+test("saved state loads cleanly even with stripped legacy fields", async () => {
   const home = await mkdtemp(join(tmpdir(), "superagent-conversation-store-"));
   const original = process.env.PASEO_HOME;
   process.env.PASEO_HOME = home;
   try {
     await mkdir(join(home, "plugin-data", "superagent"), { recursive: true });
-    const legacy = emptyState();
+    const legacy = { ...emptyState(), kv: { routerAgentId: "old", workerProvider: "claude/sonnet" } };
     const decision = { id: "dec_old", threadId: "thr_chat", triggerIds: [], outcome: "reply", reply: "existing reply",
       createdAt: "2026-11-21T00:00:00Z" };
     legacy.decisions.push(decision);
     await writeFile(stateFilePath(), JSON.stringify(legacy));
-
     const store = new SuperagentStore();
     await store.ready;
-    assert.equal(store.get().decisions[0].preConversationIsolation, true);
-    await store.update((state) => state.decisions.push({ ...decision, id: "dec_new", reply: "scoped reply" }));
-
-    const restored = new SuperagentStore();
-    await restored.ready;
-    assert.equal(restored.get().decisions[0].reply, "existing reply");
-    assert.equal(restored.get().decisions[0].preConversationIsolation, true);
-    assert.equal(restored.get().decisions[1].preConversationIsolation, undefined);
+    assert.equal(store.get().decisions[0].reply, "existing reply");
+    assert.equal(store.get().kv.workerProvider, "claude/sonnet");
   } finally {
     if (original === undefined) delete process.env.PASEO_HOME;
     else process.env.PASEO_HOME = original;
@@ -79,13 +72,13 @@ test("a failed durable write rejects the operation and a later write can recover
     const store = new SuperagentStore();
     await store.ready;
     await writeFile(join(home, "plugin-data"), "blocks directory creation");
-    await assert.rejects(store.update((state) => { state.kv.routerProvider = "saved-after-recovery"; }));
+    await assert.rejects(store.update((state) => { state.kv.workerProvider = "saved-after-recovery"; }));
     await rm(join(home, "plugin-data"));
     await mkdir(join(home, "plugin-data"));
     await store.update(() => {});
     const restored = new SuperagentStore();
     await restored.ready;
-    assert.equal(restored.get().kv.routerProvider, "saved-after-recovery");
+    assert.equal(restored.get().kv.workerProvider, "saved-after-recovery");
   } finally {
     if (original === undefined) delete process.env.PASEO_HOME;
     else process.env.PASEO_HOME = original;

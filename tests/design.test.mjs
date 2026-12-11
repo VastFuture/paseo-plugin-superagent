@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { TYPE, bubbleStep, contrastRatio, even, isDarkColor, mix, proseScale, readableOn, withAlpha } from "../shared/design.ts";
-import { defaultHostAppearance, resolveHostAppearance, sameHostAppearance } from "../shared/host-font.ts";
 import * as labels from "../shared/labels.ts";
 import { translator } from "../shared/i18n.ts";
 
@@ -55,25 +54,6 @@ test("hue text is pulled toward the foreground until it reads at 4.5:1", () => {
   assert.ok(contrastRatio(text, ground) >= 4.5);
   assert.notEqual(text, "#111111", "stops as soon as it reads, keeping the hue");
   assert.equal(readableOn("#111111", [ground], "#000000"), "#111111");
-});
-
-test("host appearance follows Paseo's own read order and bounds", () => {
-  assert.deepEqual(defaultHostAppearance("web"), { uiFontSize: 14, contentFontSize: 15, contentMaxWidth: 820 });
-  assert.deepEqual(defaultHostAppearance("ios"), { uiFontSize: 15, contentFontSize: 16, contentMaxWidth: 820 });
-  assert.deepEqual(resolveHostAppearance(null, null, "web"), defaultHostAppearance("web"));
-  assert.deepEqual(
-    resolveHostAppearance(JSON.stringify({ uiBaseFontSize: 16, contentFontSize: "17.6", contentMaxWidth: 1200 }), null, "web"),
-    { uiFontSize: 16, contentFontSize: 17, contentMaxWidth: 1200 },
-  );
-  // 当前键损坏时退回旧键;旧数据没有正文字号时沿用界面字号(宿主迁移同样处理)。
-  assert.deepEqual(resolveHostAppearance("{bad", JSON.stringify({ uiBaseFontSize: 13 }), "android"),
-    { uiFontSize: 13, contentFontSize: 13, contentMaxWidth: 820 });
-  // 越界夹紧;null 宽度表示默认;非法正文字号回到平台默认。
-  assert.deepEqual(resolveHostAppearance(JSON.stringify({ uiBaseFontSize: 40, contentFontSize: 2, contentMaxWidth: 99999 }), null, "web"),
-    { uiFontSize: 21, contentFontSize: 10, contentMaxWidth: 4000 });
-  assert.deepEqual(resolveHostAppearance(JSON.stringify({ contentFontSize: "big", contentMaxWidth: null }), null, "ios"),
-    { uiFontSize: 15, contentFontSize: 16, contentMaxWidth: 820 });
-  assert.equal(sameHostAppearance(defaultHostAppearance("web"), resolveHostAppearance(null, null, "web")), true);
 });
 
 test("timeline stamps drop today's date and the current year", () => {

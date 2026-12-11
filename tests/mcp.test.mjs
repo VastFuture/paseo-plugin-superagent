@@ -11,8 +11,7 @@ import {
   UNSUBSCRIBE_TOOL_NAME,
   HANDBACK_TOOL_NAME,
 } from "../server/mcp-server.ts";
-import { ROUTER_LABEL, ROUTER_LABEL_VALUE, TICKET_LABEL } from "../server/router.ts";
-import { WATCHDOG_AGENT_LABEL_VALUE } from "../shared/model.ts";
+import { TICKET_LABEL } from "../server/router.ts";
 
 /** 响应为 SSE(data: 行)或纯 JSON,统一解析出 JSON-RPC 报文数组。 */
 async function rpc(res) {
@@ -291,7 +290,6 @@ test("session_open transform injects the endpoint for allowed providers only", a
 
   assert.equal(transform(sessionRequest({ provider: "pi" })), undefined, "pi dispatch needs explicit opt-in (not in default providers)");
 
-  assert.equal(transform(sessionRequest({ labels: { [ROUTER_LABEL]: ROUTER_LABEL_VALUE }, provider: "codex/test" })), undefined);
   const workerTransform = createSessionOpenTransform(() => endpoint, () => false, () => []);
   const worker = workerTransform(sessionRequest({ labels: { [TICKET_LABEL]: "tkt-1" }, provider: "claude/opus" }));
   const workerUrl = new URL(worker.mcpServers[DISPATCH_MCP_SERVER_NAME].url);
@@ -427,9 +425,6 @@ test("pi orchestration and dispatch sessions use the standard mcpServers injecti
   t.after(() => endpoint.stop());
 
   const transform = createSessionOpenTransform(() => endpoint, () => false, () => resolveMcpProviders(""));
-  for (const role of [ROUTER_LABEL_VALUE, WATCHDOG_AGENT_LABEL_VALUE]) {
-    assert.equal(transform(sessionRequest({ labels: { [ROUTER_LABEL]: role }, provider: "pi" })), undefined);
-  }
 
   const worker = transform(sessionRequest({ labels: { [TICKET_LABEL]: "tkt-9" }, provider: "pi" }));
   assert.equal(

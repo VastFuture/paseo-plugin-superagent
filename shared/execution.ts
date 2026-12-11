@@ -1,29 +1,16 @@
-import type { Ticket } from "./model";
-import { SUBSCRIBED_STATUSES } from "./model";
+import { SUBSCRIBED_STATUSES, type Ticket } from "./model";
 import type { Translate } from "./i18n";
 import type { StatusLabel } from "./labels";
 
-/** Ticket 额外订阅的线程(旧状态与测试替身可能没有该字段)。 */
-export function followsOf(ticket: Pick<Ticket, "follows">): string[] {
-  return ticket.follows ?? [];
-}
+export const followsOf = (ticket: Pick<Ticket, "follows">): string[] => ticket.follows ?? [];
 
-/** Ticket 是否订阅了某个线程:本线程看 subscribed,其他线程看 follows(多对多)。 */
-export function subscribesTo(ticket: Pick<Ticket, "threadId" | "subscribed" | "follows">, threadId: string): boolean {
-  return ticket.threadId === threadId ? ticket.subscribed : followsOf(ticket).includes(threadId);
-}
+export const subscribesTo = (ticket: Pick<Ticket, "threadId" | "subscribed" | "follows">, threadId: string): boolean =>
+  ticket.threadId === threadId ? ticket.subscribed : followsOf(ticket).includes(threadId);
 
-/**
- * 直通目标:全部仍有会话的活跃订阅票。≥1 即 fan-out 直通(每个订阅 Worker 都收到),
- * 一个都没有(无订阅,或订阅尚无会话)才交 Router 评估;引擎与追加输入框共用此判定。
- * 给出 threadId 时按该线程判定订阅(含跟随该线程的其他线程票据)。
- */
-export function directTickets(tickets: readonly Ticket[], threadId?: string): Ticket[] {
-  return tickets.filter((ticket) => (threadId ? subscribesTo(ticket, threadId) : ticket.subscribed)
-    && SUBSCRIBED_STATUSES.includes(ticket.status) && ticket.workerAgentId);
-}
+export const directTickets = (tickets: readonly Ticket[], threadId?: string): Ticket[] =>
+  tickets.filter((t) => (threadId ? subscribesTo(t, threadId) : t.subscribed)
+    && SUBSCRIBED_STATUSES.includes(t.status) && Boolean(t.workerAgentId));
 
-/** 仅描述会话,不从 idle 推断 Ticket 完成。 */
 export interface ExecutionAgent {
   id: string;
   status: string;
@@ -53,12 +40,9 @@ export function agentStatus(agent: ExecutionAgent | null | undefined, t: Transla
   return { label: t("labels.agentStatus.idle"), tone: "muted" };
 }
 
-/** 调用图只保留当前工作;终态任务及其消息由历史页面承载。 */
-export function currentTickets(tickets: readonly Ticket[]): Ticket[] {
-  return tickets.filter((ticket) => ["pending", "launching", "running", "waiting"].includes(ticket.status));
-}
+export const currentTickets = (tickets: readonly Ticket[]): Ticket[] =>
+  tickets.filter((t) => ["pending", "launching", "running", "waiting"].includes(t.status));
 
-/** 权限、错误最先展示,随后是启动/执行、排队、待命、完成;同类保持稳定顺序。 */
 export function ticketPriority(ticket: Ticket, agent?: ExecutionAgent | null): number {
   const attention = agent && !agent.archivedAt && agent.status !== "closed" && (
     agent.pendingPermissions?.length || agent.status === "error" || agent.providerUnavailable

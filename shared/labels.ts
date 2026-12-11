@@ -1,52 +1,25 @@
 import type { Translate } from "./i18n";
 import type { Decision, Ticket, Trigger } from "./model";
 
-/** 展示层标签与状态推导(client/server 共用;纯函数无运行时依赖,文字经传入的 t 翻译)。 */
-
-/** 状态色调:映射到宿主 theme 的 status token;default = 前景色,muted = 次要色。 */
 export type Tone = "default" | "success" | "danger" | "warning" | "muted";
+export interface StatusLabel { label: string; tone: Tone }
 
-export interface StatusLabel {
-  label: string;
-  tone: Tone;
-}
-
-export function outcomeLabel(outcome: Decision["outcome"], t: Translate): string {
-  return t(`labels.outcome.${outcome}`);
-}
-
-export function ticketStatusLabel(status: Ticket["status"], t: Translate): string {
-  return t(`labels.ticketStatus.${status}`);
-}
+export const ACTIVE_TICKET_STATUSES: readonly Ticket["status"][] = ["launching", "running"];
+export const outcomeLabel = (outcome: Decision["outcome"], t: Translate) => t(`labels.outcome.${outcome}`);
+export const ticketStatusLabel = (status: Ticket["status"], t: Translate) => t(`labels.ticketStatus.${status}`);
+export const triggerKindLabel = (kind: Trigger["kind"], t: Translate) => t(`labels.triggerKind.${kind}`);
 
 export function ticketStatusTone(status: Ticket["status"]): Tone {
-  switch (status) {
-    case "running":
-    case "launching":
-      return "warning";
-    case "completed":
-      return "success";
-    case "failed":
-      return "danger";
-    default:
-      return "muted";
-  }
+  return status === "running" || status === "launching" ? "warning"
+    : status === "completed" ? "success" : status === "failed" ? "danger" : "muted";
 }
 
-export function triggerKindLabel(kind: Trigger["kind"], t: Translate): string {
-  return t(`labels.triggerKind.${kind}`);
-}
-
-/**
- * 触发者的可读名:IM 优先用昵称;`user`(界面手动)与 `worker:`(汇报)不重复显示,
- * 因为来源类型已经说明了一切。
- */
 export function triggerSenderLabel(trigger: Pick<Trigger, "sender" | "origin">): string | null {
   const name = trigger.origin?.senderName?.trim();
   if (name) return name;
-  const sender = trigger.sender;
+  const { sender } = trigger;
   if (sender === "user" || sender === "agent" || sender.startsWith("worker:")) return null;
-  if (sender.startsWith("agent:")) return `Agent ${sender.slice("agent:".length, "agent:".length + 8)}`;
+  if (sender.startsWith("agent:")) return `Agent ${sender.slice(6, 14)}`;
   const colon = sender.indexOf(":");
   if (colon > 0 && ["feishu", "qq", "dingtalk", "wecom", "weixin"].includes(sender.slice(0, colon))) {
     return sender.slice(colon + 1);
@@ -54,13 +27,9 @@ export function triggerSenderLabel(trigger: Pick<Trigger, "sender" | "origin">):
   return sender;
 }
 
-export const ACTIVE_TICKET_STATUSES: readonly Ticket["status"][] = ["launching", "running"];
+const latestBy = <T>(items: readonly T[], key: (item: T) => string) =>
+  items.reduce<T | undefined>((best, item) => (!best || key(item) > key(best) ? item : best), undefined);
 
-/**
- * 线程的一句话状态(按"最需要知道的事"排序):
- * 已关闭 > 运行中 > 待评估 > 评估失败(比最近的 Ticket 更新) > 最近 Ticket 的状态 > 最近裁决。
- * tickets/decisions 只传本线程的,顺序不限。
- */
 export function threadStatus(
   thread: { state: "active" | "closed"; pendingTriggers: number },
   tickets: readonly Pick<Ticket, "status" | "updatedAt">[],
@@ -68,44 +37,27 @@ export function threadStatus(
   t: Translate,
 ): StatusLabel {
   if (thread.state === "closed") return { label: t("labels.threadStatus.closed"), tone: "muted" };
-  if (tickets.some((ticket) => ACTIVE_TICKET_STATUSES.includes(ticket.status))) return { label: t("labels.threadStatus.running"), tone: "warning" };
+  if (tickets.some((k) => ACTIVE_TICKET_STATUSES.includes(k.status))) return { label: t("labels.threadStatus.running"), tone: "warning" };
   if (thread.pendingTriggers > 0) return { label: t("labels.threadStatus.pendingEval"), tone: "warning" };
-
-  const latestTicket = latestBy(tickets, (ticket) => ticket.updatedAt);
+  const latestTicket = latestBy(tickets, (k) => k.updatedAt);
   const latestDecision = latestBy(decisions, (d) => d.createdAt);
-  const decisionFailed = latestDecision && (latestDecision.outcome === "unparsed" || latestDecision.outcome === "error");
-  if (decisionFailed && (!latestTicket || latestDecision.createdAt > latestTicket.updatedAt)) {
+  if (latestDecision && (latestDecision.outcome === "unparsed" || latestDecision.outcome === "error")
+    && (!latestTicket || latestDecision.createdAt > latestTicket.updatedAt)) {
     return { label: t("labels.threadStatus.evalFailed"), tone: "danger" };
   }
   if (latestTicket) return { label: ticketStatusLabel(latestTicket.status, t), tone: ticketStatusTone(latestTicket.status) };
-  switch (latestDecision?.outcome) {
-    case "reply":
-      return { label: t("labels.threadStatus.replied"), tone: "success" };
-    case "ignore":
-      return { label: t("labels.threadStatus.ignored"), tone: "muted" };
-    case "stop":
-      return { label: t("labels.threadStatus.stopped"), tone: "muted" };
-    default:
-      return { label: t("labels.threadStatus.idle"), tone: "muted" };
-  }
+  if (latestDecision?.outcome === "reply") return { label: t("labels.threadStatus.replied"), tone: "success" };
+  if (latestDecision?.outcome === "ignore") return { label: t("labels.threadStatus.ignored"), tone: "muted" };
+  if (latestDecision?.outcome === "stop") return { label: t("labels.threadStatus.stopped"), tone: "muted" };
+  return { label: t("labels.threadStatus.idle"), tone: "muted" };
 }
 
-function latestBy<T>(items: readonly T[], key: (item: T) => string): T | undefined {
-  let best: T | undefined;
-  for (const item of items) {
-    if (!best || key(item) > key(best)) best = item;
-  }
-  return best;
-}
-
-/** 看门狗备注(引擎原文为英文 `reconciled N item(s)`)。 */
 export function watchdogNoteLabel(note: string | null | undefined, t: Translate): string {
   if (!note) return t("labels.watchdogNote.allClear");
-  const match = /reconciled (\d+)/.exec(note);
-  return match ? t("labels.watchdogNote.reconciled", { count: Number(match[1]) }) : note;
+  const m = /reconciled (\d+)/.exec(note);
+  return m ? t("labels.watchdogNote.reconciled", { count: Number(m[1]) }) : note;
 }
 
-/** LLM 巡检结论:引擎写入的固定英文说明按界面语言改写,模型给出的摘要原样显示。 */
 export function patrolSummaryLabel(summary: string | null | undefined, t: Translate): string {
   if (!summary) return t("labels.patrolSummary.none");
   if (summary === "nothing to patrol") return t("labels.patrolSummary.nothingToPatrol");
@@ -115,19 +67,17 @@ export function patrolSummaryLabel(summary: string | null | undefined, t: Transl
   return summary;
 }
 
-/** 月日(中文「3月5日」,英文「Mar 5」);跨年时带年份。 */
+type MonthNumber = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12;
+const pad2 = (n: number) => String(n).padStart(2, "0");
+
 function monthDayLabel(date: Date, withYear: boolean, t: Translate): string {
   const month = t(`labels.time.months.m${(date.getMonth() + 1) as MonthNumber}`);
   const monthDay = t("labels.time.monthDay", { month, day: date.getDate() });
   return withYear ? t("labels.time.withYear", { date: monthDay, year: date.getFullYear() }) : monthDay;
 }
 
-type MonthNumber = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12;
-
-/** 相对时间:刚刚 / N 分钟前 / N 小时前 / N 天前 / M月D日(跨年带年份)。 */
-export function relativeTime(iso: string | null | undefined, t: Translate, now: number = Date.now()): string {
-  if (!iso) return "";
-  const time = Date.parse(iso);
+export function relativeTime(iso: string | null | undefined, t: Translate, now = Date.now()): string {
+  const time = iso ? Date.parse(iso) : Number.NaN;
   if (Number.isNaN(time)) return "";
   const seconds = Math.max(0, Math.round((now - time) / 1000));
   if (seconds < 45) return t("labels.time.justNow");
@@ -141,53 +91,28 @@ export function relativeTime(iso: string | null | undefined, t: Translate, now: 
   return monthDayLabel(date, date.getFullYear() !== new Date(now).getFullYear(), t);
 }
 
-/**
- * Markdown 的折叠预览:去掉标题井号、强调符、行内代码与围栏,保留列表与文字,
- * 让截断后的几行读起来是正文而不是语法。
- */
 export function markdownPreview(text: string): string {
   return text
-    .replace(/^```[^\n]*$/gm, "")
-    .replace(/^\s{0,3}#{1,6}\s+/gm, "")
-    .replace(/^\s{0,3}>\s?/gm, "")
-    .replace(/(\*\*|__)(.+?)\1/g, "$2")
-    .replace(/`([^`]+)`/g, "$1")
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
+    .replace(/^```[^\n]*$/gm, "").replace(/^\s{0,3}#{1,6}\s+/gm, "").replace(/^\s{0,3}>\s?/gm, "")
+    .replace(/(\*\*|__)(.+?)\1/g, "$2").replace(/`([^`]+)`/g, "$1").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/\n{3,}/g, "\n\n").trim();
 }
 
-/** 时:分:秒(看门狗等需要精确时刻的地方)。 */
 export function clockTime(iso: string | null | undefined): string {
-  if (!iso) return "";
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+  const d = iso ? new Date(iso) : null;
+  return !d || Number.isNaN(d.getTime()) ? "" : `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
 }
 
-/**
- * 对话里的时间戳(better-paseo 页脚同款):今天只写「时:分」,今年其他日子「M月D日 时:分」,
- * 往年再加年份。24 小时制、两位数字,同一列的时间等宽对齐。
- */
-export function stampTime(iso: string | null | undefined, t: Translate, now: number = Date.now()): string {
-  if (!iso) return "";
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
+export function stampTime(iso: string | null | undefined, t: Translate, now = Date.now()): string {
+  const d = iso ? new Date(iso) : null;
+  if (!d || Number.isNaN(d.getTime())) return "";
   const today = new Date(now);
-  const pad = (value: number) => String(value).padStart(2, "0");
-  const clock = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
-  if (date.getFullYear() === today.getFullYear() && date.getMonth() === today.getMonth() && date.getDate() === today.getDate()) {
-    return clock;
-  }
-  return t("labels.time.withClock", { date: monthDayLabel(date, date.getFullYear() !== today.getFullYear(), t), clock });
+  const clock = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  if (d.getFullYear() === today.getFullYear() && d.getMonth() === today.getMonth() && d.getDate() === today.getDate()) return clock;
+  return t("labels.time.withClock", { date: monthDayLabel(d, d.getFullYear() !== today.getFullYear(), t), clock });
 }
 
-/** 完整时刻(无障碍标签、悬停说明):YYYY-MM-DD 时:分:秒。 */
 export function fullStamp(iso: string | null | undefined): string {
-  if (!iso) return "";
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${clockTime(iso)}`;
+  const d = iso ? new Date(iso) : null;
+  return !d || Number.isNaN(d.getTime()) ? "" : `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${clockTime(iso)}`;
 }

@@ -1,13 +1,10 @@
 import path from "node:path";
+import { clearTimeout, setTimeout } from "node:timers";
 import type { ImCardSubmission, TriggerOrigin } from "../shared/model";
 import type { ReplySink } from "./engine";
 import type { ImRequestCard } from "./im-requests";
 import { resolvePaseoHome } from "./store";
 
-/**
- * IM 附件的收件根目录(各通道再分子目录,如 `weixin/`)。设置 imInboxDir 留空或不是
- * 绝对路径时用默认的 `$PASEO_HOME/plugin-data/superagent/inbox`。
- */
 export function resolveImInboxDir(configured: string | undefined): string {
   const value = configured?.trim() ?? "";
   if (value && path.isAbsolute(value)) return path.resolve(value);
@@ -15,29 +12,52 @@ export function resolveImInboxDir(configured: string | undefined): string {
   return path.join(resolvePaseoHome(), "plugin-data", "superagent", "inbox");
 }
 
-/** IM 入站消息(经 fast-path 白名单后)交给引擎的统一形状。 */
+export class SeenSet {
+  private set = new Set<string>();
+  constructor(private readonly limit = 1000) {}
+  check(id: string): boolean {
+    if (this.set.has(id)) return true;
+    this.set.add(id);
+    if (this.set.size > this.limit) {
+      for (const old of [...this.set].slice(0, this.set.size - this.limit)) this.set.delete(old);
+    }
+    return false;
+  }
+}
+
+export function abortableTimeout(timeoutMs: number, external?: AbortSignal): { signal: AbortSignal; cleanup(): void } {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  timer.unref?.();
+  const onAbort = () => controller.abort();
+  if (external?.aborted) controller.abort();
+  external?.addEventListener("abort", onAbort, { once: true });
+  return {
+    signal: controller.signal,
+    cleanup() { clearTimeout(timer); external?.removeEventListener("abort", onAbort); },
+  };
+}
+
+export function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) return resolve();
+    const timer = setTimeout(done, ms);
+    function done() { clearTimeout(timer); signal.removeEventListener("abort", done); resolve(); }
+    signal.addEventListener("abort", done, { once: true });
+  });
+}
+
 export interface InboundMessage {
   origin: TriggerOrigin;
-  /** 稳定线程键:同键消息归属同一 Thread。 */
   threadKey: string;
-  /** 新线程标题(仅首次建线程时使用)。 */
   title: string;
   text: string;
   sender: string;
-  /** 上下文补充(观察模式的未 @ 群消息):不单独要求行动,Router 只做判断。 */
   context?: boolean;
-  /**
-   * 这条消息引用/回复的平台消息 id(直接父消息在前,回复链根消息在后)。引擎据此
-   * 把回复归入被引用消息所在的线程,并把被引用内容内联给 Router(§3.3)。
-   */
   replyTo?: string[];
   imCardSubmission?: ImCardSubmission;
 }
 
-/**
- * fast-path 丢弃留痕(§3.1):白名单已命中但被准入规则挡下的消息(如群聊未 @)。
- * 携带完整触发信息,引擎记为 filtered 触发,不再静默丢弃。
- */
 export interface InboundDrop {
   origin: TriggerOrigin;
   threadKey: string;
@@ -55,39 +75,23 @@ export interface ImSource {
   readonly channel: TriggerOrigin["channel"];
   start(onTrigger: TriggerHandler, onDrop?: DropHandler): Promise<void>;
   stop(): Promise<void>;
-  /** 发送一段答复;通道回执带消息 id 时返回它(供引用回复时找回线程),否则返回空。 */
   send(origin: TriggerOrigin, text: string): Promise<string | null | void>;
-  /** undefined requests the text fallback; null is success without a message ID. */
   sendRequestCard?(origin: TriggerOrigin, card: ImRequestCard): Promise<string | null | undefined>;
 }
 
-/** 多源管理:按设置启停各 channel,并作为引擎的 ReplySink。 */
 export class ImManager implements ReplySink {
   private sources = new Map<string, ImSource>();
   private onTrigger: TriggerHandler | null = null;
   private onDrop: DropHandler | null = null;
 
-  setHandler(onTrigger: TriggerHandler): void {
-    this.onTrigger = onTrigger;
-  }
-
-  /** 准入丢弃的留痕回调:engine.dispatchFiltered 的入口。 */
-  setDropHandler(onDrop: DropHandler): void {
-    this.onDrop = onDrop;
-  }
-
-  has(channel: string): boolean {
-    return this.sources.has(channel);
-  }
+  setHandler(onTrigger: TriggerHandler): void { this.onTrigger = onTrigger; }
+  setDropHandler(onDrop: DropHandler): void { this.onDrop = onDrop; }
+  has(channel: string): boolean { return this.sources.has(channel); }
 
   async register(source: ImSource): Promise<void> {
-    const existing = this.sources.get(source.channel);
-    if (existing) await this.stopChannel(source.channel);
+    if (this.sources.has(source.channel)) await this.stopChannel(source.channel);
     this.sources.set(source.channel, source);
-    await source.start(
-      (message) => this.onTrigger?.(message),
-      (drop) => this.onDrop?.(drop),
-    );
+    await source.start((m) => this.onTrigger?.(m), (d) => this.onDrop?.(d));
     console.log(`[superagent] IM source started: ${source.channel}`);
   }
 
@@ -95,11 +99,7 @@ export class ImManager implements ReplySink {
     const source = this.sources.get(channel);
     if (!source) return;
     this.sources.delete(channel);
-    try {
-      await source.stop();
-    } catch (error) {
-      console.error(`[superagent] IM source stop failed: ${source.channel}`, error);
-    }
+    await source.stop().catch((e) => console.error(`[superagent] IM source stop failed: ${channel}`, e));
   }
 
   async stopAll(): Promise<void> {

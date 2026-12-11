@@ -5,16 +5,19 @@ import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import test from "node:test";
 import { SuperagentEngine } from "../server/engine.ts";
-import { migrateConversationIsolation } from "../server/conversation.ts";
 import { FeishuSource } from "../server/feishu.ts";
 import { emptyState, SuperagentStateSchema } from "../shared/model.ts";
 import { splitImReply } from "../server/im-replies.ts";
-import { SETTINGS_DEFAULTS } from "../shared/settings.ts";
+import { DEFAULT_WORKSPACE_TITLE, SETTINGS_DEFAULTS } from "../shared/settings.ts";
 import { imDay, imConversationKey, dailyImThreadKey } from "../shared/im-threads.ts";
-import { BACKGROUND_WORKSPACE_TITLE, workspaceTitles } from "../server/workspace.ts";
+import { workspaceTitles } from "../server/workspace.ts";
 import { approvalCode } from "../server/approvals.ts";
-import { createRespondToPermissionHandler } from "../server/handlers.ts";
 import { superagentRespondToPermissionRpc } from "../shared/rpc.ts";
+
+const createRespondToPermissionHandler = (engine) => async (input) => {
+  try { await engine.respondToWorkerPermission(input); return { ok: true, error: null }; }
+  catch (error) { return { ok: false, error: error instanceof Error ? error.message : String(error) }; }
+};
 
 const oldTime = "2020-01-01T00:00:00.000Z";
 
@@ -1084,14 +1087,14 @@ test("reply then stop retains both the Router conclusion and full Worker report 
   await f.engine.runEval("thread");
   assert.deepEqual(f.calls.archives, ["worker"]);
   assert.equal(f.engine.snapshot().threads.length, 0);
-  const result = f.engine.snapshot().recentResults[0];
-  assert.equal(result.kind, "router_reply");
-  assert.equal(result.text, "The work is complete; outputs and checks are ready.");
-  assert.deepEqual(result.ticketIds, ["ticket"]);
+  const closedThread = f.engine.snapshot({ includeClosed: true, threadId: "thread" }).threads[0];
+  assert.equal(closedThread.latestResult.kind, "router_reply");
+  assert.equal(closedThread.latestResult.text, "The work is complete; outputs and checks are ready.");
+  assert.deepEqual(closedThread.latestResult.ticketIds, ["ticket"]);
   f.state.decisions = [];
   f.state.triggers = [];
   f.ref("worker").refresh = async () => null;
-  assert.equal(f.engine.snapshot().recentResults[0].text, result.text);
+  assert.equal(f.engine.snapshot({ includeClosed: true, threadId: "thread" }).threads[0].latestResult.text, closedThread.latestResult.text);
   assert.equal(f.engine.snapshot({ includeClosed: true, threadId: "thread" }).tickets[0].report, report);
 });
 
@@ -1100,8 +1103,9 @@ test("a stop without a Router reply still exposes the saved Worker report", asyn
   await f.engine.settleTicketRun("ticket", null);
   f.controls.verdict = { actions: [{ action: "stop", rationale: "done" }] };
   await f.engine.runEval("thread");
-  assert.equal(f.engine.snapshot().recentResults[0].kind, "worker_report");
-  assert.equal(f.engine.snapshot().recentResults[0].text, "work completed");
+  const closedThread = f.engine.snapshot({ includeClosed: true, threadId: "thread" }).threads[0];
+  assert.equal(closedThread.latestResult.kind, "worker_report");
+  assert.equal(closedThread.latestResult.text, "work completed");
 });
 
 test("history includes closed threads without adding them to the live snapshot", (t) => {
@@ -2327,38 +2331,6 @@ test("foreign ticket actions and pre-existing subscriptions cannot relay message
   assert.deepEqual(f.state.triggers.filter((trigger) => trigger.kind === "report").map((trigger) => trigger.threadId), [first.id]);
 });
 
-test("an upgrade retains incoming history while generated records and queued replies stay in Paseo", async (t) => {
-  const f = fixture(t, "completed");
-  const origin = { channel: "feishu", accountId: "bot", chatId: "private-chat", senderId: "user" };
-  const thread = markImThread(f.state.threads[0], origin);
-  thread.summary = "old generated summary";
-  thread.routerMemory = [{ text: "old generated memory", triggerId: "trg_incoming" }];
-  thread.latestResult = { id: "trg_old_report", kind: "worker_report", text: "old generated result", ticketIds: [f.ticket.id], createdAt: oldTime };
-  f.state.triggers.push({ id: "trg_incoming", threadId: thread.id, threadKey: thread.key, origin,
-    kind: "feishu", sender: "user", text: "old incoming message", receivedAt: oldTime, status: "evaluated",
-    quote: { text: "old generated quote" } });
-  f.state.triggers.push({ id: "trg_old_report", threadId: thread.id, threadKey: thread.key, origin,
-    kind: "report", sender: `worker:${f.ticket.id}`, text: "old generated report", receivedAt: oldTime, status: "pending" });
-  f.state.imDeliveries.push({ id: "old-outbox", threadId: thread.id, origin, parts: ["old queued reply"],
-    nextPart: 0, status: "pending", createdAt: oldTime, updatedAt: oldTime });
-  migrateConversationIsolation(f.state);
-  const sent = [];
-  f.engine.setReplySink({ send: async (_origin, text) => { sent.push(text); } });
-  await f.engine.sendImDelivery("old-outbox");
-  await assert.rejects(f.engine.retryImDelivery("old-outbox"), /conversation isolation/);
-  assert.deepEqual(sent, []);
-
-  const scope = { threadId: thread.id };
-  const incoming = await f.engine.readRecord("trg_incoming", scope);
-  assert.match(incoming, /old incoming message/);
-  assert.doesNotMatch(incoming, /old generated/);
-  assert.equal(await f.engine.readRecord("trg_old_report", scope), null);
-  await evaluateRouter(f, "fresh request");
-  assert.doesNotMatch(f.calls.prompts.at(-1), /old generated/);
-  assert.equal(f.state.triggers.find((trigger) => trigger.id === "trg_old_report").status, "filtered");
-  assert.equal(f.state.triggers.find((trigger) => trigger.id === "trg_old_report").text, "old generated report");
-});
-
 test("worker reports truncated in the trigger text keep a recall pointer to the ticket", async (t) => {
   const f = fixture(t, "running");
   f.ticket.startedAt = new Date().toISOString();
@@ -3143,18 +3115,18 @@ test("an uncertain timed-out action is held for review and a late permission loo
 
 test("a hung shared workspace lookup releases the creation chain and fences its late result", async t => {
   const f = fixture(t, "completed");
-  f.state.kv.backgroundWorkspaces = { "/mock/repo": "role-workspace" };
+  f.state.kv.sharedWorkspaces = { "/mock/repo": "role-workspace" };
   const late = deferred();
   let calls = 0;
-  f.paseo.workspaces.ref = id => ({ id, refresh: () => ++calls === 1 ? late.promise : Promise.resolve({ background: true, workspaceDirectory: "/mock/repo" }) });
+  f.paseo.workspaces.ref = id => ({ id, refresh: () => ++calls === 1 ? late.promise : Promise.resolve({ background: false, workspaceDirectory: "/mock/repo" }) });
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
-  const failed = assert.rejects(f.engine.sharedWorkspaceFor("/mock/repo", workspaceTitles(BACKGROUND_WORKSPACE_TITLE), true), /timed out/);
+  const failed = assert.rejects(f.engine.sharedWorkspaceFor("/mock/repo", workspaceTitles(DEFAULT_WORKSPACE_TITLE)), /timed out/);
   await until(() => calls === 1);
   t.mock.timers.tick(30_001);
   await failed;
-  const recovered = await f.engine.sharedWorkspaceFor("/mock/repo", workspaceTitles(BACKGROUND_WORKSPACE_TITLE), true);
+  const recovered = await f.engine.sharedWorkspaceFor("/mock/repo", workspaceTitles(DEFAULT_WORKSPACE_TITLE));
   assert.equal(recovered.id, "role-workspace");
-  late.resolve({ background: true, workspaceDirectory: "/mock/repo" });
+  late.resolve({ background: false, workspaceDirectory: "/mock/repo" });
   await setImmediate();
   assert.equal(f.calls.creates, 0);
 });
@@ -3193,25 +3165,19 @@ test("direct Router uses configured inference without an Agent or Worker directo
   assert.deepEqual(f.state.threads[0].routerMemory, [{ text: "Documentation changes only", triggerId: "event-0" }]);
 });
 
-test("migration detaches Workers before archiving idle legacy decision sessions and retries failed cleanup", async t => {
-  const f = fixture(t, "waiting");
-  f.state.kv.routerAgentId = "legacy-router";
-  f.state.kv.watchdog = { agentId: "legacy-watchdog", lastSummary: "previous summary" };
-  f.controls.parents.set("worker", "legacy-router");
-  f.controls.sessionStatuses.set("legacy-watchdog", "running");
-  f.ref("worker").detach = async () => { throw new Error("detach failed"); };
-  await f.engine.retireLegacyDecisionAgents();
-  assert.deepEqual(f.calls.archives, []);
-  assert.equal(f.state.kv.routerAgentId, "legacy-router");
-  f.ref("worker").detach = async () => { f.calls.detaches.push("worker"); f.controls.parents.delete("worker"); };
-  f.controls.sessionStatuses.set("legacy-watchdog", "idle");
-  await f.engine.retireLegacyDecisionAgents();
-  assert.deepEqual(f.calls.detaches, ["worker"]);
-  assert.deepEqual(f.calls.archives, ["legacy-router", "legacy-watchdog"]);
-  assert.equal(f.ticket.workerAgentId, "worker");
-  assert.equal(f.state.kv.routerAgentId, null);
-  assert.equal(f.state.kv.watchdog.agentId, null);
-  assert.equal(f.state.kv.watchdog.lastSummary, "previous summary");
+test("agent.turn.after settles running workers immediately and permission notices emit Paseo notifications", async t => {
+  const f = fixture(t, "running");
+  const notices = [];
+  f.engine.setNotifications({ send: async (input) => { notices.push(input); return { status: "sent", notificationId: "n1" }; } });
+  f.controls.pendingPermissions.set("worker", [toolRequest]);
+  await f.engine.syncWorkerPermissions("worker");
+  assert.equal(notices.length, 1);
+  assert.deepEqual(notices[0].open, { type: "screen", screenId: "main", params: { threadId: "thread" } });
+  f.controls.pendingPermissions.set("worker", []);
+  await f.engine.workerPermissionResolved("worker");
+  await f.engine.onWorkerTurnAfter("worker", { kind: "completed" });
+  assert.equal(f.ticket.status, "waiting");
+  assert.equal(f.ticket.report, "work completed");
 });
 
 test("watchdog skips an interrupt if the Worker finishes during inference", async t => {

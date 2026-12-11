@@ -3,7 +3,6 @@ import test from "node:test";
 import {
   closeChatTab, defaultChatTabs, entryChatTab, MAX_CHAT_TABS, openChatTab, pruneChatTabs,
 } from "../shared/chat-tabs.ts";
-import { parseUiBaseFontSize, resolveUiFontSize, scaleFontSize } from "../shared/host-font.ts";
 
 test("opening a conversation appends one tab and remembers it as the last viewed", () => {
   const empty = { open: [], last: null };
@@ -80,21 +79,4 @@ test("initial tabs keep only the few most recently active conversations, in the 
   const triggers = threads.map((thread) => ({ threadId: thread.id, kind: "manual", sender: "user", receivedAt: thread.createdAt }));
   // 最近更新的是 t1(11:00)… t4(08:00);t5、t6 被上限挤掉。
   assert.deepEqual(defaultChatTabs(threads, triggers, now), { open: ["t1", "t2", "t3", "t4"], last: "t1" });
-});
-
-test("the count font follows Paseo's interface size like the host's own type ramp", () => {
-  assert.equal(parseUiBaseFontSize(JSON.stringify({ uiBaseFontSize: 16 })), 16);
-  assert.equal(parseUiBaseFontSize(JSON.stringify({ uiBaseFontSize: "17.9" })), 17);
-  assert.equal(parseUiBaseFontSize(JSON.stringify({ uiBaseFontSize: 40 })), 21);
-  assert.equal(parseUiBaseFontSize(JSON.stringify({ uiBaseFontSize: 2 })), 10);
-  assert.equal(parseUiBaseFontSize("not json"), null);
-  assert.equal(parseUiBaseFontSize(JSON.stringify([16])), null);
-  assert.equal(parseUiBaseFontSize(null), null);
-  // 当前键缺失或损坏时用旧键,都没有时用平台默认(Web 14,原生 15)。
-  assert.equal(resolveUiFontSize("{bad", JSON.stringify({ uiBaseFontSize: 18 }), "web"), 18);
-  assert.equal(resolveUiFontSize(null, null, "web"), 14);
-  assert.equal(resolveUiFontSize(null, null, "ios"), 15);
-  assert.equal(scaleFontSize(12, 14), 12);
-  assert.equal(scaleFontSize(12, 15), 13);
-  assert.equal(scaleFontSize(12, 18), 15);
 });

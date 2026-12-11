@@ -24,7 +24,7 @@ For the full feature description and design trade-offs, see [Architecture and de
 
 ## Requirements
 
-- Paseo daemon and all clients **0.16.0** or later, with plugins enabled on the daemon (**Settings → Plugins → Enable plugins**).
+- Paseo daemon and all clients **0.20.3** or later, with plugins enabled on the daemon (**Settings → Plugins → Enable plugins**).
 - Daemon host: Node.js 20 or later with `npm` on the `PATH` (used to install dependencies).
 - A Chat Completions inference API with function calling. Executing tasks also requires a Paseo Worker provider.
 - `worktree` isolation requires the working directory to be inside a git repository; `shared` isolation does not need git.

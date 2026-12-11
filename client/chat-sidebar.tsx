@@ -3,55 +3,25 @@ import { Platform, Pressable, Text, View } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRpc, useSettings, type PluginScreenProps } from "@getpaseo/plugin/client";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
-import type { SuperagentSnapshot, Ticket, InferenceTrace } from "../shared/model";
-import { SUBSCRIBED_STATUSES, TERMINAL_TICKET_STATUSES } from "../shared/model";
+import { SUBSCRIBED_STATUSES, TERMINAL_TICKET_STATUSES, type InferenceTrace, type SuperagentSnapshot, type Ticket } from "../shared/model";
 import { agentStatus, currentTickets, directTickets, elapsedTime, followsOf, subscribesTo, ticketPriority } from "../shared/execution";
 import {
-  ACTIVE_TICKET_STATUSES,
-  clockTime,
-  markdownPreview,
-  relativeTime,
-  threadStatus,
-  ticketStatusLabel,
-  ticketStatusTone,
-  outcomeLabel,
-  watchdogNoteLabel,
-  patrolSummaryLabel,
-  type StatusLabel,
+  ACTIVE_TICKET_STATUSES, clockTime, markdownPreview, outcomeLabel, patrolSummaryLabel, relativeTime,
+  threadStatus, ticketStatusLabel, ticketStatusTone, watchdogNoteLabel, type StatusLabel,
 } from "../shared/labels";
 import {
-  superagentCancelTicketRpc,
-  superagentCloseThreadRpc,
-  superagentForceEvalRpc,
-  superagentRetryTicketRpc,
-  superagentUnsubscribeRpc,
+  superagentCancelTicketRpc, superagentCloseThreadRpc, superagentForceEvalRpc,
+  superagentRetryImDeliveryRpc, superagentRetryTicketRpc, superagentUnsubscribeRpc,
 } from "../shared/rpc";
 import { superagentSettings, type SuperagentSettingsValues } from "../shared/settings";
-import { ImDeliveries, undeliveredReplies } from "./im-deliveries";
 import { TYPE } from "../shared/design";
-import { RunningDot } from "./agent-status-icon";
 import { STATE_QUERY_KEY, useExecutionAgents, type AgentObservation } from "./query";
-import { HAIRLINE, WEB_TRANSITION, chatTokens, radius, space, type Theme } from "./theme-tokens";
 import {
-  Button,
-  ConfirmButton,
-  ExpandableText,
-  GroupLabel,
-  StatTile,
-  StatusBadge,
-  TextButton,
-  cardSurface,
-  toneColor,
-  toneDotColor,
-  type CardState,
+  Button, Card, cardSurface, chatTokens, ConfirmButton, ExpandableText, GroupLabel, HAIRLINE,
+  radius, RunningDot, space, StatTile, StatusBadge, TextButton, toneColor, toneDotColor, WEB_TRANSITION, type CardState, type Theme,
 } from "./ui";
 import { useT } from "./i18n";
 import type { Translate } from "../shared/i18n";
-
-/**
- * 对话页右侧栏:对话之外的信息都在这里——
- * 「任务」Router 与本对话的 Worker 及其操作,「对话」全部线程,「状态」运行概览与组件配置。
- */
 
 export type SidebarTab = "tasks" | "threads" | "status";
 export const SIDEBAR_WIDTH = 320;
@@ -63,245 +33,188 @@ const TABS: { id: SidebarTab; label: "sidebar.tabs.tasks" | "sidebar.tabs.thread
 ];
 
 type Thread = SuperagentSnapshot["threads"][number];
-type Navigation = PluginScreenProps["navigation"];
+type Delivery = SuperagentSnapshot["imDeliveries"][number];
 
 export interface ChatSidebarProps {
   tab: SidebarTab;
   onTab(tab: SidebarTab): void;
-  /** 全部线程(含已关闭)与 Ticket,不含消息正文。 */
   snapshot: SuperagentSnapshot | undefined;
   routerDecisions?: SuperagentSnapshot["decisions"];
   threadId: string | null;
   onSelectThread(threadId: string | null): void;
-  /** 手动关闭对话成功后调用:顺带关掉它的标签。 */
   onThreadClosed(threadId: string): void;
   theme: Theme;
   hostId: string;
-  navigation: Navigation;
+  navigation: PluginScreenProps["navigation"];
   openSettings(): void;
-  /** 宽屏时在标签栏右侧放收起按钮。 */
+  onInspectWorker?(agentId: string, title: string): void;
   trailing?: ReactNode;
 }
 
 export function SidebarTabs({ tab, onTab, theme, trailing }: Pick<ChatSidebarProps, "tab" | "onTab" | "theme" | "trailing">) {
+  const t = useT();
+  const tokens = chatTokens(theme);
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, height: 44, paddingHorizontal: space.sm,
-      borderBottomWidth: HAIRLINE, borderBottomColor: theme.colors.border }}>
-      {TABS.map((item) => (
-        <SidebarTabButton key={item.id} item={item} active={item.id === tab} theme={theme} onPress={() => onTab(item.id)} />
-      ))}
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, height: 44, paddingHorizontal: space.sm, borderBottomWidth: HAIRLINE, borderBottomColor: theme.colors.border }}>
+      {TABS.map((item) => {
+        const active = item.id === tab;
+        const color = active ? theme.colors.foreground : theme.colors.foregroundMuted;
+        return (
+          <Pressable key={item.id} accessibilityRole="tab" accessibilityState={{ selected: active }} onPress={() => onTab(item.id)}
+            style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 6, height: 28, paddingHorizontal: 10, borderRadius: radius.block, backgroundColor: active || pressed ? tokens.pressed : "transparent", ...WEB_TRANSITION })}>
+            <Icon name={item.icon} size={14} color={color} />
+            <Text style={{ color, fontSize: TYPE.label.size, lineHeight: TYPE.label.lineHeight, fontWeight: active ? "500" : "400" }}>{t(item.label)}</Text>
+          </Pressable>
+        );
+      })}
       <View style={{ flex: 1 }} />
       {trailing}
     </View>
   );
 }
 
-function SidebarTabButton({ item, active, theme, onPress }: { item: (typeof TABS)[number]; active: boolean; theme: Theme; onPress(): void }) {
-  const t = useT();
-  const [hovered, setHovered] = useState(false);
-  const tokens = chatTokens(theme);
-  const color = active || hovered ? theme.colors.foreground : theme.colors.foregroundMuted;
-  return (
-    <Pressable accessibilityRole="tab" accessibilityState={{ selected: active }} onPress={onPress}
-      onHoverIn={() => setHovered(true)} onHoverOut={() => setHovered(false)}
-      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space.xs + 2, height: 28, paddingHorizontal: space.sm + 2,
-        borderRadius: radius.block, backgroundColor: active || pressed ? tokens.pressed : hovered ? tokens.hover : "transparent", ...WEB_TRANSITION })}>
-      <Icon name={item.icon} size={14} color={color} />
-      <Text style={{ color, fontSize: TYPE.label.size, lineHeight: TYPE.label.lineHeight, fontWeight: active ? "500" : "400" }}>{t(item.label)}</Text>
-    </Pressable>
-  );
-}
-
 export function SidebarContent(props: ChatSidebarProps) {
-  const { tab, snapshot, theme } = props;
   const t = useT();
-  if (!snapshot) {
-    return <Text style={{ padding: space.lg, color: theme.colors.foregroundMuted, fontSize: TYPE.label.size, lineHeight: TYPE.label.lineHeight }}>{t("sidebar.loading")}</Text>;
+  if (!props.snapshot) {
+    return <Text style={{ padding: space.lg, color: props.theme.colors.foregroundMuted, fontSize: TYPE.label.size, lineHeight: TYPE.label.lineHeight }}>{t("sidebar.loading")}</Text>;
   }
   return (
     <View style={{ padding: space.md, gap: space.lg }}>
-      {tab === "tasks" ? <TasksTab {...props} snapshot={snapshot} /> : null}
-      {tab === "threads" ? <ThreadsTab {...props} snapshot={snapshot} /> : null}
-      {tab === "status" ? <StatusTab {...props} snapshot={snapshot} /> : null}
+      {props.tab === "tasks" ? <TasksTab {...props} snapshot={props.snapshot} /> : null}
+      {props.tab === "threads" ? <ThreadsTab {...props} snapshot={props.snapshot} /> : null}
+      {props.tab === "status" ? <StatusTab {...props} snapshot={props.snapshot} /> : null}
     </View>
   );
 }
 
-// ---------------------------------------------------------------- tasks
-
 function useAction() {
   const t = useT();
   const toast = useToast();
-  const queryClient = useQueryClient();
-  /** 执行操作并提示结果;返回是否成功。 */
-  return useCallback(async (successLabel: string, action: () => Promise<{ ok: boolean; error?: string | null }>): Promise<boolean> => {
+  const qc = useQueryClient();
+  return useCallback(async (successLabel: string, fn: () => Promise<{ ok: boolean; error?: string | null }>): Promise<boolean> => {
     try {
-      const result = await action();
-      void queryClient.invalidateQueries({ queryKey: STATE_QUERY_KEY });
-      if (result.ok) toast.show(successLabel, { variant: "success" });
-      else toast.error(result.error ?? t("sidebar.actionFailed"));
-      return result.ok;
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : String(error));
-      return false;
-    }
-  }, [queryClient, toast, t]);
+      const res = await fn();
+      void qc.invalidateQueries({ queryKey: STATE_QUERY_KEY });
+      if (res.ok) toast.show(successLabel, { variant: "success" }); else toast.error(res.error ?? t("sidebar.actionFailed"));
+      return res.ok;
+    } catch (error) { toast.error(error instanceof Error ? error.message : String(error)); return false; }
+  }, [qc, toast, t]);
 }
 
-/** 关闭对话(取消它未结束的 Worker),成功后关掉它的标签。 */
-function useCloseThread(onThreadClosed: (threadId: string) => void) {
+function useCloseThread(onThreadClosed: (id: string) => void) {
+  const t = useT(), run = useAction(), closeThread = useRpc(superagentCloseThreadRpc);
+  return (threadId: string) => { void run(t("sidebar.threadClosed"), () => closeThread({ threadId })).then((ok) => { if (ok) onThreadClosed(threadId); }); };
+}
+
+const traceText = (trace: InferenceTrace, t: Translate) => {
+  const extra = trace.cachedInputTokens !== undefined && trace.inputTokens
+    ? ` · ${t("sidebar.status.inferenceCache", { percent: Math.round((trace.cachedInputTokens / trace.inputTokens) * 100) })}` : "";
+  return t("sidebar.status.inferenceTrace", { model: trace.model, ms: trace.durationMs, calls: trace.recallCalls, extra });
+};
+
+const SidebarCard = ({ theme, state = "rest", children }: { theme: Theme; state?: CardState; children: ReactNode }) =>
+  <View style={{ gap: space.sm, paddingTop: 10, paddingBottom: space.md, paddingHorizontal: space.md, ...cardSurface(theme, state) }}>{children}</View>;
+const CardMeta = ({ theme, lines, children }: { theme: Theme; lines: number; children: string }) =>
+  <Text numberOfLines={lines} style={{ color: theme.colors.foregroundMuted, fontSize: TYPE.captionRead.size, lineHeight: TYPE.captionRead.lineHeight }}>{children}</Text>;
+
+function TasksTab({ snapshot, routerDecisions = snapshot.decisions, threadId, onSelectThread, onThreadClosed, theme, hostId, navigation, onInspectWorker }: ChatSidebarProps & { snapshot: SuperagentSnapshot }) {
   const t = useT();
   const run = useAction();
-  const closeThread = useRpc(superagentCloseThreadRpc);
-  return (threadId: string) => {
-    void run(t("sidebar.threadClosed"), () => closeThread({ threadId })).then((ok) => {
-      if (ok) onThreadClosed(threadId);
-    });
-  };
-}
-
-function observationStatus(observation: AgentObservation | undefined, t: Translate): StatusLabel | null {
-  if (!observation || observation.loading) return null;
-  if (observation.error) return { label: t("sidebar.sessionUnavailable"), tone: "warning" };
-  return agentStatus(observation.agent, t);
-}
-
-/** 推理 trace 一行:模型 · 耗时 · 回读次数,服务上报缓存命中时附占比。 */
-function inferenceTraceText(trace: InferenceTrace, t: Translate): string {
-  const extra = trace.cachedInputTokens !== undefined && trace.inputTokens
-    ? ` · ${t("sidebar.status.inferenceCache", { percent: Math.round(trace.cachedInputTokens / trace.inputTokens * 100) })}`
-    : "";
-  return t("sidebar.status.inferenceTrace", { model: trace.model, ms: trace.durationMs, calls: trace.recallCalls, extra });
-}
-
-function TasksTab({ snapshot, routerDecisions = snapshot.decisions, threadId, onSelectThread, onThreadClosed, theme, hostId, navigation }: ChatSidebarProps & { snapshot: SuperagentSnapshot }) {
-  const t = useT();
-  const thread = threadId ? snapshot.threads.find((item) => item.id === threadId) : undefined;
-  const tickets = thread
-    ? snapshot.tickets.filter((ticket) => ticket.threadId === thread.id || followsOf(ticket).includes(thread.id))
-    : currentTickets(snapshot.tickets);
-  const agents = useExecutionAgents(hostId, currentTickets(tickets).flatMap((ticket) => ticket.workerAgentId ? [ticket.workerAgentId] : []));
-  const observe = (ticket: Ticket) => (ticket.workerAgentId ? agents[ticket.workerAgentId] : undefined);
-  const ordered = [...tickets].sort((a, b) => ticketPriority(a, observe(a)?.agent) - ticketPriority(b, observe(b)?.agent)
-    || b.createdAt.localeCompare(a.createdAt));
+  const forceEval = useRpc(superagentForceEvalRpc);
+  const closeThread = useCloseThread(onThreadClosed);
+  const thread = threadId ? snapshot.threads.find((th) => th.id === threadId) : undefined;
+  const tickets = thread ? snapshot.tickets.filter((k) => k.threadId === thread.id || followsOf(k).includes(thread.id)) : currentTickets(snapshot.tickets);
+  const agents = useExecutionAgents(hostId, currentTickets(tickets).flatMap((k) => (k.workerAgentId ? [k.workerAgentId] : [])));
+  const observe = (k: Ticket) => (k.workerAgentId ? agents[k.workerAgentId] : undefined);
+  const ordered = [...tickets].sort((a, b) => ticketPriority(a, observe(a)?.agent) - ticketPriority(b, observe(b)?.agent) || b.createdAt.localeCompare(a.createdAt));
   const directs = thread ? directTickets(tickets, thread.id) : [];
+
+  const evalActive = snapshot.engine.evalInFlight && (!thread || snapshot.engine.currentEvalThreadId === thread.id);
+  const evaluating = evalActive ? snapshot.threads.find((th) => th.id === snapshot.engine.currentEvalThreadId) : undefined;
+  const latest = routerDecisions.find((d) => d.inference && (!thread || d.threadId === thread.id));
+  const actions = latest ? routerDecisions.filter((d) => d.id === latest.id || (d.threadId === latest.threadId && latest.triggerIds.length > 0 && latest.triggerIds.length === d.triggerIds.length && latest.triggerIds.every((id, i) => id === d.triggerIds[i]) && d.createdAt >= latest.createdAt && d.outcome !== "unparsed" && d.outcome !== "error")) : [];
+  const routerState: StatusLabel = evalActive ? { label: t("sidebar.router.evaluating"), tone: "warning" }
+    : { label: t(snapshot.inferenceConfigured ? "sidebar.router.standby" : "sidebar.status.notConfigured"), tone: "muted" };
+
+  const meta = [
+    snapshot.routerProvider, evaluating ? t("sidebar.router.evaluatingThread", { title: evaluating.title }) : null,
+    latest?.inference ? `${latest.id} · ${traceText(latest.inference, t)}` : null,
+    latest?.inference ? actions.slice().reverse().map((d) => outcomeLabel(d.outcome, t)).join(" · ") : null,
+    latest?.inference ? latest.rationale : null,
+  ].filter((x): x is string => Boolean(x));
+
   return (
     <>
-      <RouterCard snapshot={snapshot} routerDecisions={routerDecisions} threadId={thread?.id} theme={theme} />
+      <SidebarCard theme={theme}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+          <View style={{ width: 16, alignItems: "center" }}>
+            {evalActive ? <RunningDot color={chatTokens(theme).status.running} accessibilityLabel={t("sidebar.router.evaluatingA11y")} /> : <Icon name="Route" size={15} color={theme.colors.foregroundMuted} />}
+          </View>
+          <Text style={{ flex: 1, color: theme.colors.foreground, fontSize: TYPE.body.size, lineHeight: TYPE.body.lineHeight, fontWeight: "600" }}>Router</Text>
+          <StatusBadge theme={theme} {...routerState} />
+        </View>
+        {meta.map((line, i) => <CardMeta key={i} theme={theme} lines={2}>{line}</CardMeta>)}
+      </SidebarCard>
       <View style={{ gap: space.sm }}>
         <GroupLabel theme={theme}>{t(thread ? "sidebar.tasks.workersInThread" : "sidebar.tasks.workersActive", { count: tickets.length })}</GroupLabel>
-        {ordered.length === 0 ? (
-          <Text style={{ color: theme.colors.foregroundMuted, fontSize: TYPE.labelRead.size, lineHeight: TYPE.labelRead.lineHeight }}>
-            {t(thread ? "sidebar.tasks.emptyThread" : "sidebar.tasks.emptyAll")}
-          </Text>
-        ) : ordered.map((ticket) => (
-          <TicketItem key={ticket.id} ticket={ticket} observation={observe(ticket)} direct={directs.some((direct) => direct.id === ticket.id)}
-            viewThreadId={thread?.id ?? null}
-            threadTitle={thread && ticket.threadId === thread.id ? null
-              : snapshot.threads.find((item) => item.id === ticket.threadId)?.title ?? (thread ? t("sidebar.tasks.otherConversation") : null)}
-            readOnly={thread?.state === "closed"} theme={theme} navigation={navigation}
-            onOpenThread={thread ? undefined : () => onSelectThread(ticket.threadId)} />
-        ))}
+        {!ordered.length ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: TYPE.labelRead.size, lineHeight: TYPE.labelRead.lineHeight }}>{t(thread ? "sidebar.tasks.emptyThread" : "sidebar.tasks.emptyAll")}</Text>
+          : ordered.map((k) => (
+            <TicketItem key={k.id} ticket={k} observation={observe(k)} direct={directs.some((d) => d.id === k.id)} viewThreadId={thread?.id ?? null}
+              threadTitle={thread && k.threadId === thread.id ? null : snapshot.threads.find((th) => th.id === k.threadId)?.title ?? (thread ? t("sidebar.tasks.otherConversation") : null)}
+              readOnly={thread?.state === "closed"} theme={theme} navigation={navigation} onInspectWorker={onInspectWorker}
+              onOpenThread={thread ? undefined : () => onSelectThread(k.threadId)} />
+          ))}
       </View>
-      {thread && thread.state !== "closed" ? <ThreadActions thread={thread} theme={theme} onThreadClosed={onThreadClosed} /> : null}
+      {thread && thread.state !== "closed" ? (
+        <View style={{ gap: space.sm }}>
+          <GroupLabel theme={theme}>{t("sidebar.threadActions.title")}</GroupLabel>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
+            <Button theme={theme} size="xs" variant="outline" icon="RotateCcw" label={t("sidebar.threadActions.reevaluate")}
+              onPress={() => void run(t("sidebar.threadActions.reevaluateRequested"), () => forceEval({ threadId: thread.id }))} />
+            <ConfirmButton theme={theme} size="xs" icon="X" label={t("sidebar.threadActions.close")} confirmLabel={t("sidebar.threadActions.closeConfirm")}
+              onConfirm={() => closeThread(thread.id)} />
+          </View>
+        </View>
+      ) : null}
     </>
   );
 }
 
-function RouterCard({ snapshot, routerDecisions, threadId, theme }: {
-  snapshot: SuperagentSnapshot;
-  routerDecisions: SuperagentSnapshot["decisions"];
-  threadId?: string;
-  theme: Theme;
+function TicketItem({ ticket, observation, direct, viewThreadId = null, threadTitle, readOnly, theme, navigation, onOpenThread, onInspectWorker }: {
+  ticket: Ticket; observation?: AgentObservation; direct: boolean; viewThreadId?: string | null; threadTitle: string | null;
+  readOnly: boolean; theme: Theme; navigation: PluginScreenProps["navigation"]; onOpenThread?(): void; onInspectWorker?(id: string, title: string): void;
 }) {
-  const t = useT();
-  const active = snapshot.engine.evalInFlight && (!threadId || snapshot.engine.currentEvalThreadId === threadId);
-  const evaluating = active ? snapshot.threads.find((thread) => thread.id === snapshot.engine.currentEvalThreadId) : undefined;
-  const latest = routerDecisions.find((decision) => decision.inference && (!threadId || decision.threadId === threadId));
-  const actions = latest ? routerDecisions.filter((decision) => decision.id === latest.id ||
-    (decision.threadId === latest.threadId && latest.triggerIds.length > 0 &&
-      latest.triggerIds.length === decision.triggerIds.length && latest.triggerIds.every((id, i) => id === decision.triggerIds[i]) &&
-      decision.createdAt >= latest.createdAt && decision.outcome !== "unparsed" && decision.outcome !== "error")) : [];
-  const trace = latest?.inference;
-  const state: StatusLabel = active ? { label: t("sidebar.router.evaluating"), tone: "warning" }
-    : { label: t(snapshot.inferenceConfigured ? "sidebar.router.standby" : "sidebar.status.notConfigured"), tone: "muted" };
-  return (
-    <SidebarCard theme={theme}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-        <View style={{ width: 16, alignItems: "center" }}>
-          {active ? <RunningDot color={chatTokens(theme).status.running} accessibilityLabel={t("sidebar.router.evaluatingA11y")} />
-            : <Icon name="Route" size={15} color={theme.colors.foregroundMuted} />}
-        </View>
-        <Text style={{ flex: 1, color: theme.colors.foreground, fontSize: TYPE.body.size, lineHeight: TYPE.body.lineHeight, fontWeight: "600" }}>Router</Text>
-        <StatusBadge theme={theme} {...state} />
-      </View>
-      {snapshot.routerProvider ? <CardMeta theme={theme} lines={2}>{snapshot.routerProvider}</CardMeta> : null}
-      {evaluating ? <CardMeta theme={theme} lines={2}>{t("sidebar.router.evaluatingThread", { title: evaluating.title })}</CardMeta> : null}
-      {latest && trace ? (
-        <>
-          <CardMeta theme={theme} lines={2}>{latest.id}</CardMeta>
-          <CardMeta theme={theme} lines={2}>{inferenceTraceText(trace, t)}</CardMeta>
-          <CardMeta theme={theme} lines={2}>{actions.slice().reverse().map((decision) => outcomeLabel(decision.outcome, t)).join(" · ")}</CardMeta>
-          {latest.rationale ? <CardMeta theme={theme} lines={2}>{latest.rationale}</CardMeta> : null}
-          {latest.triggerIds.length ? <CardMeta theme={theme} lines={2}>{latest.triggerIds.join(", ")}</CardMeta> : null}
-        </>
-      ) : null}
-    </SidebarCard>
-  );
-}
-
-function TicketItem({ ticket, observation, direct, viewThreadId = null, threadTitle, readOnly, theme, navigation, onOpenThread }: {
-  ticket: Ticket;
-  observation?: AgentObservation;
-  direct: boolean;
-  /** 正在查看的对话;票据只是跟随它(多对多订阅)时,退订作用于这段对话。 */
-  viewThreadId?: string | null;
-  threadTitle: string | null;
-  readOnly: boolean;
-  theme: Theme;
-  navigation: Navigation;
-  onOpenThread?: () => void;
-}) {
-  const t = useT();
-  const run = useAction();
-  const cancelTicket = useRpc(superagentCancelTicketRpc);
-  const retryTicket = useRpc(superagentRetryTicketRpc);
-  const unsubscribe = useRpc(superagentUnsubscribeRpc);
+  const t = useT(), run = useAction();
+  const cancelTicket = useRpc(superagentCancelTicketRpc), retryTicket = useRpc(superagentRetryTicketRpc), unsubscribe = useRpc(superagentUnsubscribeRpc);
   const terminal = TERMINAL_TICKET_STATUSES.includes(ticket.status);
-  const scopeThreadId = viewThreadId ?? ticket.threadId;
-  const following = scopeThreadId !== ticket.threadId;
+  const scopeThreadId = viewThreadId ?? ticket.threadId, following = scopeThreadId !== ticket.threadId;
   const subscribed = subscribesTo(ticket, scopeThreadId) && SUBSCRIBED_STATUSES.includes(ticket.status);
   const active = ACTIVE_TICKET_STATUSES.includes(ticket.status);
-  const session = ticket.workerAgentId ? observationStatus(observation, t) : null;
-  // 普通的执行中/空闲不重复占徽标,权限等待与异常仍独立可见。
+  const session = ticket.workerAgentId && observation && !observation.loading
+    ? (observation.error ? { label: t("sidebar.sessionUnavailable"), tone: "warning" as const } : agentStatus(observation.agent, t)) : null;
   const sessionNotice = session && ![t("labels.agentStatus.running"), t("labels.agentStatus.idle"), t("labels.agentStatus.initializing")].includes(session.label) ? session : null;
   const attention = ticketPriority(ticket, observation?.error ? null : observation?.agent) === 0;
   const meta = [
-    ticket.profile || t("sidebar.ticket.defaultWorker"),
-    ticket.provider,
+    ticket.profile || t("sidebar.ticket.defaultWorker"), ticket.provider,
     ticket.branchName ? t("sidebar.ticket.branch", { name: ticket.branchName }) : null,
     active && ticket.startedAt ? t("sidebar.ticket.runningFor", { elapsed: elapsedTime(ticket.startedAt, t) }) : relativeTime(ticket.updatedAt, t),
     ticket.attempts > 1 ? t("sidebar.ticket.attempt", { count: ticket.attempts }) : null,
   ].filter(Boolean).join(" · ");
   const workerId = ticket.workerAgentId;
   return (
-    <SidebarCard theme={theme} state={ticket.status === "failed" || (attention && (session?.tone ?? "danger") === "danger") ? "failed"
-      : attention ? "attention" : "rest"}>
+    <SidebarCard theme={theme} state={ticket.status === "failed" || (attention && (session?.tone ?? "danger") === "danger") ? "failed" : attention ? "attention" : "rest"}>
       {threadTitle ? (
         <Pressable accessibilityRole="button" accessibilityLabel={t("sidebar.ticket.openConversationA11y", { title: threadTitle })} disabled={!onOpenThread} onPress={onOpenThread}
-          style={{ flexDirection: "row", alignItems: "center", gap: space.xs + 2 }}>
+          style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           <Icon name="MessagesSquare" size={12} color={theme.colors.foregroundMuted} />
-          <Text numberOfLines={1} style={{ flexShrink: 1, color: theme.colors.foregroundMuted, fontSize: TYPE.caption.size,
-            lineHeight: TYPE.caption.lineHeight }}>{threadTitle}</Text>
+          <Text numberOfLines={1} style={{ flexShrink: 1, color: theme.colors.foregroundMuted, fontSize: TYPE.caption.size, lineHeight: TYPE.caption.lineHeight }}>{threadTitle}</Text>
         </Pressable>
       ) : null}
       <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space.sm }}>
         <View style={{ width: 16, height: TYPE.body.lineHeight, alignItems: "center", justifyContent: "center" }}>
-          {active ? <RunningDot color={chatTokens(theme).status.running} accessibilityLabel={ticketStatusLabel(ticket.status, t)} />
-            : <Icon name="Bot" size={15} color={theme.colors.foregroundMuted} />}
+          {active ? <RunningDot color={chatTokens(theme).status.running} accessibilityLabel={ticketStatusLabel(ticket.status, t)} /> : <Icon name="Bot" size={15} color={theme.colors.foregroundMuted} />}
         </View>
-        <Text numberOfLines={2} style={{ flex: 1, minWidth: 0, color: theme.colors.foreground, fontSize: TYPE.body.size, lineHeight: TYPE.body.lineHeight,
-          fontWeight: "500" }}>{ticket.title}</Text>
+        <Text numberOfLines={2} style={{ flex: 1, minWidth: 0, color: theme.colors.foreground, fontSize: TYPE.body.size, lineHeight: TYPE.body.lineHeight, fontWeight: "500" }}>{ticket.title}</Text>
       </View>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }}>
         <StatusBadge theme={theme} label={ticketStatusLabel(ticket.status, t)} tone={ticketStatusTone(ticket.status)} />
@@ -312,85 +225,45 @@ function TicketItem({ ticket, observation, direct, viewThreadId = null, threadTi
         {ticket.speculative ? <StatusBadge theme={theme} label={t("sidebar.ticket.badgeSpeculative")} tone="warning" /> : null}
       </View>
       <CardMeta theme={theme} lines={3}>{meta}</CardMeta>
-      {ticket.lastError ? (
-        <ExpandableText theme={theme} text={ticket.lastError} lines={2} color={theme.colors.statusDanger} />
-      ) : null}
+      {ticket.lastError ? <ExpandableText theme={theme} text={ticket.lastError} lines={2} color={theme.colors.statusDanger} /> : null}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }}>
-        {workerId && navigation ? (
-          <Button theme={theme} size="xs" variant="outline" icon="ArrowUpRight" label={t("sidebar.ticket.openSession")}
-            onPress={() => navigation.openAgent({ agentId: workerId })} />
-        ) : null}
+        {workerId && onInspectWorker ? <Button theme={theme} size="xs" variant="outline" icon="MessageSquare" label={t("sidebar.ticket.inspectSession")} onPress={() => onInspectWorker(workerId, ticket.title)} /> : null}
+        {workerId && navigation ? <Button theme={theme} size="xs" variant={onInspectWorker ? "ghost" : "outline"} icon="ArrowUpRight" label={t("sidebar.ticket.openSession")} onPress={() => navigation.openAgent({ agentId: workerId })} /> : null}
         {onOpenThread ? <Button theme={theme} size="xs" variant="ghost" icon="MessagesSquare" label={t("sidebar.ticket.conversation")} onPress={onOpenThread} /> : null}
         {subscribed && !readOnly ? (
           <Button theme={theme} size="xs" variant="ghost"
-            label={following ? t("sidebar.ticket.unfollow") : ticket.status === "waiting" && followsOf(ticket).length === 0 ? t("sidebar.ticket.markComplete") : t("sidebar.ticket.stopDirect")}
-            onPress={() => void run(following ? t("sidebar.ticket.unfollowed")
-              : ticket.status === "waiting" && followsOf(ticket).length === 0 ? t("sidebar.ticket.completed") : t("sidebar.ticket.directStopped"),
-            () => unsubscribe({ threadId: scopeThreadId, ticketId: ticket.id }))} />
+            label={following ? t("sidebar.ticket.unfollow") : ticket.status === "waiting" && !followsOf(ticket).length ? t("sidebar.ticket.markComplete") : t("sidebar.ticket.stopDirect")}
+            onPress={() => void run(following ? t("sidebar.ticket.unfollowed") : ticket.status === "waiting" && !followsOf(ticket).length ? t("sidebar.ticket.completed") : t("sidebar.ticket.directStopped"),
+              () => unsubscribe({ threadId: scopeThreadId, ticketId: ticket.id }))} />
         ) : null}
-        {terminal && !readOnly ? (
-          <Button theme={theme} size="xs" variant="ghost" icon="RotateCcw" label={t("sidebar.ticket.retry")}
-            onPress={() => void run(t("sidebar.ticket.redispatched"), () => retryTicket({ ticketId: ticket.id }))} />
-        ) : null}
-        {terminal && !readOnly && workerId ? (
-          <ConfirmButton theme={theme} size="xs" icon="Trash2" label={t("sidebar.ticket.cleanup")} confirmLabel={t("sidebar.ticket.cleanupConfirm")}
-            onConfirm={() => void run(t("sidebar.ticket.cleanedUp"), () => cancelTicket({ ticketId: ticket.id }))} />
-        ) : null}
-        {terminal || readOnly ? null : (
-          <ConfirmButton theme={theme} size="xs" label={t("sidebar.ticket.cancel")} confirmLabel={t("sidebar.ticket.cancelConfirm")}
-            onConfirm={() => void run(t("sidebar.ticket.canceled"), () => cancelTicket({ ticketId: ticket.id }))} />
-        )}
+        {terminal && !readOnly ? <Button theme={theme} size="xs" variant="ghost" icon="RotateCcw" label={t("sidebar.ticket.retry")} onPress={() => void run(t("sidebar.ticket.redispatched"), () => retryTicket({ ticketId: ticket.id }))} /> : null}
+        {terminal && !readOnly && workerId ? <ConfirmButton theme={theme} size="xs" icon="Trash2" label={t("sidebar.ticket.cleanup")} confirmLabel={t("sidebar.ticket.cleanupConfirm")} onConfirm={() => void run(t("sidebar.ticket.cleanedUp"), () => cancelTicket({ ticketId: ticket.id }))} /> : null}
+        {!terminal && !readOnly ? <ConfirmButton theme={theme} size="xs" label={t("sidebar.ticket.cancel")} confirmLabel={t("sidebar.ticket.cancelConfirm")} onConfirm={() => void run(t("sidebar.ticket.canceled"), () => cancelTicket({ ticketId: ticket.id }))} /> : null}
       </View>
     </SidebarCard>
   );
 }
 
-function ThreadActions({ thread, theme, onThreadClosed }: { thread: Thread; theme: Theme; onThreadClosed(threadId: string): void }) {
-  const t = useT();
-  const run = useAction();
-  const forceEval = useRpc(superagentForceEvalRpc);
-  const closeThread = useCloseThread(onThreadClosed);
-  return (
-    <View style={{ gap: space.sm }}>
-      <GroupLabel theme={theme}>{t("sidebar.threadActions.title")}</GroupLabel>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
-        <Button theme={theme} size="xs" variant="outline" icon="RotateCcw" label={t("sidebar.threadActions.reevaluate")}
-          onPress={() => void run(t("sidebar.threadActions.reevaluateRequested"), () => forceEval({ threadId: thread.id }))} />
-        <ConfirmButton theme={theme} size="xs" icon="X" label={t("sidebar.threadActions.close")} confirmLabel={t("sidebar.threadActions.closeConfirm")}
-          onConfirm={() => closeThread(thread.id)} />
-      </View>
-    </View>
-  );
-}
-
-// ---------------------------------------------------------------- threads
-
 function ThreadsTab({ snapshot, threadId, onSelectThread, onThreadClosed, theme }: ChatSidebarProps & { snapshot: SuperagentSnapshot }) {
   const t = useT();
-  const open = snapshot.threads.filter((thread) => thread.state !== "closed");
-  const closed = snapshot.threads.filter((thread) => thread.state === "closed");
-  // 正在看已关闭的对话时默认展开,让选中项可见;之后展开/收起只由按钮决定。
-  const [showClosed, setShowClosed] = useState(() => closed.some((thread) => thread.id === threadId));
+  const open = snapshot.threads.filter((th) => th.state !== "closed");
+  const closed = snapshot.threads.filter((th) => th.state === "closed");
+  const [showClosed, setShowClosed] = useState(() => closed.some((th) => th.id === threadId));
   const closeThread = useCloseThread(onThreadClosed);
-  const row = (thread: Thread) => (
-    <ThreadRow key={thread.id} thread={thread} tickets={snapshot.tickets} selected={thread.id === threadId}
-      theme={theme} onPress={() => onSelectThread(thread.id)}
-      onClose={thread.state === "closed" ? undefined : () => closeThread(thread.id)} />
-  );
+  const row = (th: Thread) => <ThreadRow key={th.id} thread={th} tickets={snapshot.tickets} selected={th.id === threadId} theme={theme}
+    onPress={() => onSelectThread(th.id)} onClose={th.state === "closed" ? undefined : () => closeThread(th.id)} />;
   return (
     <>
       <Button theme={theme} variant="secondary" icon="SquarePen" label={t("sidebar.threads.new")} onPress={() => onSelectThread(null)} />
       <View style={{ gap: space.xs }}>
         <GroupLabel theme={theme}>{t("sidebar.threads.open", { count: open.length })}</GroupLabel>
-        {open.length ? open.map(row) : (
-          <Text style={{ color: theme.colors.foregroundMuted, fontSize: TYPE.label.size, lineHeight: TYPE.label.lineHeight }}>{t("sidebar.threads.none")}</Text>
-        )}
+        {open.length ? open.map(row) : <Text style={{ color: theme.colors.foregroundMuted, fontSize: TYPE.label.size, lineHeight: TYPE.label.lineHeight }}>{t("sidebar.threads.none")}</Text>}
       </View>
       {closed.length ? (
         <View style={{ gap: space.xs }}>
-          <GroupLabel theme={theme} trailing={
-            <TextButton theme={theme} label={showClosed ? t("sidebar.threads.collapse") : t("sidebar.threads.expand")} onPress={() => setShowClosed((value) => !value)} />
-          }>{t("sidebar.threads.closed", { count: closed.length })}</GroupLabel>
+          <GroupLabel theme={theme} trailing={<TextButton theme={theme} label={showClosed ? t("sidebar.threads.collapse") : t("sidebar.threads.expand")} onPress={() => setShowClosed((v) => !v)} />}>
+            {t("sidebar.threads.closed", { count: closed.length })}
+          </GroupLabel>
           {showClosed ? closed.map(row) : null}
         </View>
       ) : null}
@@ -398,188 +271,136 @@ function ThreadsTab({ snapshot, threadId, onSelectThread, onThreadClosed, theme 
   );
 }
 
-/** 对话行首行高度,以及悬停时覆盖在时间处的按钮高度(Button xs)。 */
-const THREAD_LINE_HEIGHT = 20;
-const THREAD_ACTION_SIZE = 28;
-/** 行首状态点的槽宽:第二行与标题对齐。 */
-const THREAD_MARK = 8;
-
-function ThreadRow({ thread, tickets, selected, theme, onPress, onClose }: {
-  thread: Thread;
-  tickets: Ticket[];
-  selected: boolean;
-  theme: Theme;
-  onPress(): void;
-  /** 给出时可在时间处关闭对话(再点一次确认),不必先打开对话再去「任务」里关。 */
-  onClose?: () => void;
-}) {
+function ThreadRow({ thread, tickets, selected, theme, onPress, onClose }: { thread: Thread; tickets: Ticket[]; selected: boolean; theme: Theme; onPress(): void; onClose?(): void }) {
   const t = useT();
-  const [hovered, setHovered] = useState(false);
-  const [pressed, setPressed] = useState(false);
-  const [armed, setArmed] = useState(false);
-  const [armedWidth, setArmedWidth] = useState(0);
-  const own = tickets.filter((ticket) => ticket.threadId === thread.id);
+  const [hovered, setHovered] = useState(false), [armed, setArmed] = useState(false), [armedWidth, setArmedWidth] = useState(0);
+  const own = tickets.filter((k) => k.threadId === thread.id);
   const status = threadStatus(thread, own, thread.lastDecision ? [thread.lastDecision] : [], t);
   const preview = thread.latestResult ? markdownPreview(thread.latestResult.text).replace(/\s+/g, " ").trim() : thread.summary ?? "";
-  // 关闭对话会取消它所有未结束的 Ticket(含待命的 Worker),确认文案里说清楚。
-  const workers = own.filter((ticket) => !TERMINAL_TICKET_STATUSES.includes(ticket.status)).length;
-  // 桌面悬停时,时间处换成归档按钮;触屏没有悬停,改为在选中的对话上显示。上膛期间一直显示。
+  const workers = own.filter((k) => !TERMINAL_TICKET_STATUSES.includes(k.status)).length;
   const showAction = Boolean(onClose) && (armed || (Platform.OS === "web" ? hovered : selected));
-  // 按钮是行按钮的兄弟节点(web 不能嵌套按钮),绝对定位盖在时间上;时间只隐藏不移除,
-  // 宽度不变,标题不跳。确认文案更宽时按实测宽度给时间处留位,标题随之让开。
-  const actionWidth = armed ? armedWidth : THREAD_ACTION_SIZE;
   const tokens = chatTokens(theme);
-  const busy = thread.state !== "closed"
-    && (thread.pendingTriggers > 0 || own.some((ticket) => ACTIVE_TICKET_STATUSES.includes(ticket.status)));
-  const closed = thread.state === "closed";
+  const busy = thread.state !== "closed" && (thread.pendingTriggers > 0 || own.some((k) => ACTIVE_TICKET_STATUSES.includes(k.status)));
   return (
     <View onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}
-      style={{ borderRadius: radius.block, ...WEB_TRANSITION,
-        backgroundColor: selected || pressed ? tokens.pressed : hovered ? tokens.hover : "transparent" }}>
+      style={{ borderRadius: radius.block, ...WEB_TRANSITION, backgroundColor: selected ? tokens.pressed : hovered ? tokens.hover : "transparent" }}>
       <Pressable accessibilityRole="button" accessibilityState={{ selected }} accessibilityLabel={t("sidebar.threads.rowA11y", { title: thread.title, status: status.label })}
-        onPress={onPress} onPressIn={() => setPressed(true)} onPressOut={() => setPressed(false)}
-        style={{ gap: 2, paddingHorizontal: space.sm, paddingVertical: space.sm }}>
+        onPress={onPress} style={{ gap: 2, padding: space.sm }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-          <View style={{ width: THREAD_MARK, alignItems: "center" }}>
-            {busy ? <RunningDot color={chatTokens(theme).status.running} accessibilityLabel={status.label} />
+          <View style={{ width: 8, alignItems: "center" }}>
+            {busy ? <RunningDot color={tokens.status.running} accessibilityLabel={status.label} />
               : <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: toneDotColor(status.tone, theme) }} />}
           </View>
-          <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: closed ? theme.colors.foregroundMuted : theme.colors.foreground,
-            fontSize: TYPE.body.size, lineHeight: THREAD_LINE_HEIGHT, fontWeight: selected ? "500" : "400" }}>{thread.title}</Text>
-          <View style={{ minWidth: showAction ? actionWidth : 0, alignItems: "flex-end" }}>
-            <Text style={{ color: theme.colors.foregroundMuted, fontSize: TYPE.caption.size, lineHeight: TYPE.caption.lineHeight,
-              fontVariant: ["tabular-nums"], opacity: showAction ? 0 : 1 }}>
-              {relativeTime(thread.updatedAt, t)}
-            </Text>
+          <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: thread.state === "closed" ? theme.colors.foregroundMuted : theme.colors.foreground, fontSize: TYPE.body.size, lineHeight: 20, fontWeight: selected ? "500" : "400" }}>{thread.title}</Text>
+          <View style={{ minWidth: showAction ? (armed ? armedWidth : 28) : 0, alignItems: "flex-end" }}>
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: TYPE.caption.size, lineHeight: TYPE.caption.lineHeight, fontVariant: ["tabular-nums"], opacity: showAction ? 0 : 1 }}>{relativeTime(thread.updatedAt, t)}</Text>
           </View>
         </View>
-        <Text numberOfLines={1} style={{ marginLeft: THREAD_MARK + space.sm, color: theme.colors.foregroundMuted, fontSize: TYPE.caption.size,
-          lineHeight: TYPE.caption.lineHeight }}>
-          <Text style={{ color: status.tone === "danger" || status.tone === "warning" ? toneColor(status.tone, theme) : theme.colors.foregroundMuted }}>
-            {status.label}
-          </Text>
+        <Text numberOfLines={1} style={{ marginLeft: 16, color: theme.colors.foregroundMuted, fontSize: TYPE.caption.size, lineHeight: TYPE.caption.lineHeight }}>
+          <Text style={{ color: status.tone === "danger" || status.tone === "warning" ? toneColor(status.tone, theme) : theme.colors.foregroundMuted }}>{status.label}</Text>
           {preview ? ` · ${preview}` : ""}
         </Text>
       </Pressable>
       {onClose && showAction ? (
-        <View onLayout={armed ? (event) => setArmedWidth(event.nativeEvent.layout.width) : undefined}
-          style={{ position: "absolute", right: space.sm, top: space.sm + (THREAD_LINE_HEIGHT - THREAD_ACTION_SIZE) / 2 }}>
+        <View onLayout={armed ? (e) => setArmedWidth(e.nativeEvent.layout.width) : undefined} style={{ position: "absolute", right: space.sm, top: 4 }}>
           <ConfirmButton theme={theme} size="xs" variant="ghost" icon="Archive" accessibilityLabel={t("sidebar.threads.closeA11y", { title: thread.title })}
-            confirmLabel={workers ? t("sidebar.threads.closeAndCancel", { count: workers }) : t("sidebar.threads.confirmClose")}
-            onArmedChange={setArmed} onConfirm={onClose} />
+            confirmLabel={workers ? t("sidebar.threads.closeAndCancel", { count: workers }) : t("sidebar.threads.confirmClose")} onArmedChange={setArmed} onConfirm={onClose} />
         </View>
       ) : null}
     </View>
   );
 }
 
-// ---------------------------------------------------------------- status
-
-const CHANNEL_LABELS: [keyof SuperagentSettingsValues, "feishu" | "qq" | "dingtalk" | "wecom" | "weixin"][] = [
-  ["feishuEnabled", "feishu"],
-  ["qqEnabled", "qq"],
-  ["dingtalkEnabled", "dingtalk"],
-  ["wecomEnabled", "wecom"],
-  ["weixinEnabled", "weixin"],
+const CHANNELS: [keyof SuperagentSettingsValues, "feishu" | "qq" | "dingtalk" | "wecom" | "weixin"][] = [
+  ["feishuEnabled", "feishu"], ["qqEnabled", "qq"], ["dingtalkEnabled", "dingtalk"], ["wecomEnabled", "wecom"], ["weixinEnabled", "weixin"],
 ];
 
 function StatusTab({ snapshot, theme, hostId, openSettings }: ChatSidebarProps & { snapshot: SuperagentSnapshot }) {
   const t = useT();
-  const settingsState = useSettings(superagentSettings);
-  const settings = settingsState.status === "ready" ? settingsState.values : null;
+  const sState = useSettings(superagentSettings);
+  const settings = sState.status === "ready" ? sState.values : null;
   const { engine } = snapshot;
-  const running = snapshot.tickets.filter((ticket) => ACTIVE_TICKET_STATUSES.includes(ticket.status)).length;
-  const failed = snapshot.tickets.filter((ticket) => ticket.status === "failed").length;
-  const pending = snapshot.threads.reduce((sum, thread) => sum + thread.pendingTriggers, 0);
-  const undelivered = undeliveredReplies(snapshot.imDeliveries);
+  const running = snapshot.tickets.filter((k) => ACTIVE_TICKET_STATUSES.includes(k.status)).length;
+  const failed = snapshot.tickets.filter((k) => k.status === "failed").length;
+  const pending = snapshot.threads.reduce((sum, th) => sum + th.pendingTriggers, 0);
+  const undelivered = snapshot.imDeliveries.filter((d) => d.status !== "sent");
   const sources = ["App", settings?.agentToolEnabled ? t("sidebar.status.sourceAgent") : null,
-    ...CHANNEL_LABELS.map(([key, label]) => (settings?.[key] ? t(`sidebar.channel.${label}`) : null))].filter(Boolean).join(" · ");
-  let watchdog = t("sidebar.status.watchdogIdle");
-  if (engine.primed) {
-    watchdog = engine.lastWatchdogAt
-      ? t("sidebar.status.watchdogLast", { time: clockTime(engine.lastWatchdogAt), note: watchdogNoteLabel(engine.lastWatchdogNote, t) })
-      : t("sidebar.status.watchdogWaiting");
-  }
+    ...CHANNELS.map(([k, ch]) => (settings?.[k] ? t(`sidebar.channel.${ch}`) : null))].filter(Boolean).join(" · ");
+  const watchdog = !engine.primed ? t("sidebar.status.watchdogIdle")
+    : engine.lastWatchdogAt ? t("sidebar.status.watchdogLast", { time: clockTime(engine.lastWatchdogAt), note: watchdogNoteLabel(engine.lastWatchdogNote, t) }) : t("sidebar.status.watchdogWaiting");
   const patrol = engine.patrol;
-  let patrolText: string | null = null;
-  if (patrol?.enabled) {
-    if (patrol.running) patrolText = t("sidebar.status.patrolRunning");
-    else if (patrol.lastRunAt) {
-      patrolText = t("sidebar.status.patrolResult", { time: clockTime(patrol.lastRunAt), result: patrol.lastError ? t("sidebar.status.patrolError", { error: patrol.lastError }) : patrolSummaryLabel(patrol.lastSummary, t) });
-    } else patrolText = t("sidebar.status.patrolWaiting", { minutes: settings?.watchdogIntervalMin ?? 30 });
-  }
+  const patrolText = !patrol?.enabled ? null : patrol.running ? t("sidebar.status.patrolRunning")
+    : patrol.lastRunAt ? t("sidebar.status.patrolResult", { time: clockTime(patrol.lastRunAt), result: patrol.lastError ? t("sidebar.status.patrolError", { error: patrol.lastError }) : patrolSummaryLabel(patrol.lastSummary, t) })
+    : t("sidebar.status.patrolWaiting", { minutes: settings?.watchdogIntervalMin ?? 30 });
+
+  const info = (label: string, value: string, tone?: "warning" | "danger") => (
+    <View key={label} style={{ gap: 2 }}>
+      <Text style={{ color: theme.colors.foregroundMuted, fontSize: TYPE.caption.size, lineHeight: TYPE.caption.lineHeight }}>{label}</Text>
+      <Text selectable style={{ color: tone ? toneColor(tone, theme) : theme.colors.foreground, fontSize: TYPE.labelRead.size, lineHeight: TYPE.labelRead.lineHeight }}>{value}</Text>
+    </View>
+  );
+  const rows: [string, string, ("warning" | "danger")?][] = [
+    ["Router", snapshot.routerProvider || t("sidebar.status.notConfigured")],
+    [snapshot.workerProfiles.length ? t("sidebar.ticket.defaultWorker") : "Worker", `${snapshot.workerProvider || t("sidebar.status.auto")} · ${t(settings?.workerIsolation === "shared" ? "sidebar.status.sharedDir" : "sidebar.status.isolatedWorktree")}`],
+    ...(snapshot.workerProfiles.length ? [[t("sidebar.status.workerProfiles"), snapshot.workerProfiles.map((p) => `${p.name} → ${p.provider}`).join("\n")] as [string, string]] : []),
+    [t("sidebar.status.workingDir"), snapshot.workingDir || t("sidebar.status.notConfigured"), snapshot.workingDirIssue || !snapshot.workingDir ? "warning" : undefined],
+    ...(snapshot.workingDirIssue ? [[t("sidebar.status.dirIssue"), snapshot.workingDirIssue, "danger"] as [string, string, "danger"]] : []),
+    [t("sidebar.status.triggerSources"), sources], [t("sidebar.status.watchdog"), watchdog],
+    ...(patrolText ? [[t("sidebar.status.llmPatrol"), patrolText, patrol?.lastError ? "warning" : undefined] as [string, string, "warning" | undefined]] : []),
+    ...(patrol?.enabled && patrol.inference ? [[t("sidebar.status.inferenceTraceLabel"), traceText(patrol.inference, t)] as [string, string]] : []),
+  ];
   return (
     <>
       <View style={{ gap: space.sm }}>
         <View style={{ flexDirection: "row", gap: space.sm }}>
-          <StatTile theme={theme} label={t("sidebar.status.conversations")} value={snapshot.threads.filter((thread) => thread.state !== "closed").length} />
+          <StatTile theme={theme} label={t("sidebar.status.conversations")} value={snapshot.threads.filter((th) => th.state !== "closed").length} />
           <StatTile theme={theme} label={t("sidebar.status.running")} value={running} tone={running > 0 ? "warning" : "default"} />
         </View>
         <View style={{ flexDirection: "row", gap: space.sm }}>
-          <StatTile theme={theme} label={t("sidebar.status.pendingEval")} value={pending} tone={engine.evalInFlight ? "warning" : "default"}
-            caption={engine.evalInFlight ? t("sidebar.status.evaluating") : null} />
+          <StatTile theme={theme} label={t("sidebar.status.pendingEval")} value={pending} tone={engine.evalInFlight ? "warning" : "default"} caption={engine.evalInFlight ? t("sidebar.status.evaluating") : null} />
           <StatTile theme={theme} label={t("sidebar.status.failed")} value={failed} tone={failed > 0 ? "danger" : "default"} />
         </View>
       </View>
-      <View style={{ gap: space.md }}>
-        <GroupLabel theme={theme}>{t("sidebar.status.components")}</GroupLabel>
-        <InfoRow theme={theme} label="Router" value={snapshot.routerProvider || t("sidebar.status.notConfigured")} />
-        <InfoRow theme={theme} label={snapshot.workerProfiles.length ? t("sidebar.ticket.defaultWorker") : "Worker"}
-          value={`${snapshot.workerProvider || t("sidebar.status.auto")} · ${settings?.workerIsolation === "shared" ? t("sidebar.status.sharedDir") : t("sidebar.status.isolatedWorktree")}`} />
-        {snapshot.workerProfiles.length ? (
-          <InfoRow theme={theme} label={t("sidebar.status.workerProfiles")}
-            value={snapshot.workerProfiles.map((profile) => `${profile.name} → ${profile.provider}`).join("\n")} />
-        ) : null}
-        <InfoRow theme={theme} label={t("sidebar.status.workingDir")} value={snapshot.workingDir || t("sidebar.status.notConfigured")}
-          tone={snapshot.workingDirIssue || !snapshot.workingDir ? "warning" : undefined} />
-        {snapshot.workingDirIssue ? <InfoRow theme={theme} label={t("sidebar.status.dirIssue")} value={snapshot.workingDirIssue} tone="danger" /> : null}
-        <InfoRow theme={theme} label={t("sidebar.status.triggerSources")} value={sources} />
-        <InfoRow theme={theme} label={t("sidebar.status.watchdog")} value={watchdog} />
-        {patrolText ? (
-          <InfoRow theme={theme} label={t("sidebar.status.llmPatrol")} value={patrolText} tone={patrol?.lastError ? "warning" : undefined} />
-        ) : null}
-        {patrol?.enabled && patrol.inference ? (
-          <InfoRow theme={theme} label={t("sidebar.status.inferenceTraceLabel")}
-            value={inferenceTraceText(patrol.inference, t)} />
-        ) : null}
-      </View>
+      <View style={{ gap: space.md }}><GroupLabel theme={theme}>{t("sidebar.status.components")}</GroupLabel>{rows.map(([l, v, tn]) => info(l, v, tn))}</View>
       {undelivered.length ? (
         <View style={{ gap: space.sm }}>
           <GroupLabel theme={theme}>{t("sidebar.status.undelivered", { count: undelivered.length })}</GroupLabel>
-          <ImDeliveries deliveries={undelivered} theme={theme} hostId={hostId} />
+          {undelivered.map((d) => <ImDeliveryCard key={d.id} item={d} theme={theme} hostId={hostId} />)}
         </View>
       ) : null}
-      <View style={{ flexDirection: "row" }}>
-        <Button theme={theme} variant="outline" size="xs" icon="Settings" label={t("sidebar.status.openSettings")} onPress={openSettings} />
-      </View>
+      <View style={{ flexDirection: "row" }}><Button theme={theme} variant="outline" size="xs" icon="Settings" label={t("sidebar.status.openSettings")} onPress={openSettings} /></View>
     </>
   );
 }
 
-function InfoRow({ theme, label, value, tone }: { theme: Theme; label: string; value: string; tone?: "warning" | "danger" }) {
+function ImDeliveryCard({ item, theme, hostId }: { item: Delivery; theme: Theme; hostId: string }) {
+  const t = useT(), toast = useToast(), retry = useRpc(superagentRetryImDeliveryRpc), qc = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const failed = item.status === "failed";
+  const caption = { fontSize: TYPE.caption.size, lineHeight: TYPE.caption.lineHeight };
   return (
-    <View style={{ gap: 2 }}>
-      <Text style={{ color: theme.colors.foregroundMuted, fontSize: TYPE.caption.size, lineHeight: TYPE.caption.lineHeight }}>{label}</Text>
-      <Text selectable style={{ color: tone ? toneColor(tone, theme) : theme.colors.foreground, fontSize: TYPE.labelRead.size,
-        lineHeight: TYPE.labelRead.lineHeight }}>{value}</Text>
-    </View>
-  );
-}
-
-/** 卡片里的次要说明:12/18(会换行的小字多给行距)、次要色。 */
-function CardMeta({ theme, lines, children }: { theme: Theme; lines: number; children: string }) {
-  return (
-    <Text numberOfLines={lines} style={{ color: theme.colors.foregroundMuted, fontSize: TYPE.captionRead.size, lineHeight: TYPE.captionRead.lineHeight }}>
-      {children}
-    </Text>
-  );
-}
-
-/** 侧栏卡片(better-paseo 任务卡):抬起的表面、细线描边、轻阴影;失败与待处理换底色与描边。 */
-function SidebarCard({ theme, state = "rest", children }: { theme: Theme; state?: CardState; children: ReactNode }) {
-  return (
-    <View style={{ gap: space.sm, paddingTop: space.sm + 2, paddingBottom: space.md, paddingHorizontal: space.md, ...cardSurface(theme, state) }}>
-      {children}
-    </View>
+    <Card theme={theme} state={failed ? "failed" : "rest"} style={{ paddingTop: 10, paddingBottom: space.md, paddingHorizontal: space.md, gap: 6 }}>
+      <Text numberOfLines={2} style={{ color: theme.colors.foreground, fontSize: TYPE.body.size, lineHeight: TYPE.body.lineHeight, fontWeight: "500" }}>{item.preview || item.title}</Text>
+      <Text style={{ ...caption, color: failed ? theme.colors.statusDanger : theme.colors.foregroundMuted }}>
+        {t(`sidebar.channel.${item.channel}`)} · {relativeTime(item.updatedAt, t)} · {t(failed ? "sidebar.im.partFailed" : "sidebar.im.sending", { current: failed ? item.nextPart + 1 : item.nextPart, total: item.totalParts })}
+      </Text>
+      {item.preview ? <Text numberOfLines={1} style={{ ...caption, color: theme.colors.foregroundMuted }}>{t("sidebar.im.conversation", { title: item.title })}</Text> : null}
+      {failed ? (
+        <View style={{ alignItems: "flex-start", gap: space.sm, marginTop: space.xs }}>
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: TYPE.captionRead.size, lineHeight: TYPE.captionRead.lineHeight }}>{t("sidebar.im.note")}</Text>
+          <Button theme={theme} variant="outline" size="xs" icon="RefreshCw" disabled={busy}
+            label={busy ? t("sidebar.im.resending") : t("sidebar.im.resendFrom", { part: item.nextPart + 1 })}
+            onPress={() => {
+              if (busy) return;
+              setBusy(true);
+              void retry({ deliveryId: item.id }).then((res) => {
+                if (!res.ok) throw new Error(res.error || t("sidebar.im.resendFailed"));
+                toast.show(t("sidebar.im.resent"), { variant: "success" });
+              }).catch((e) => toast.error(e instanceof Error ? e.message : t("sidebar.im.resendFailed")))
+                .finally(() => { setBusy(false); void qc.invalidateQueries({ queryKey: [...STATE_QUERY_KEY, hostId] }); });
+            }} />
+        </View>
+      ) : null}
+    </Card>
   );
 }

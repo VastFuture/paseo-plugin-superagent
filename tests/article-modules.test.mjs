@@ -87,32 +87,14 @@ test("speculative workers are told to work silently and lead their report with D
   assert.match(speculative, /DELIVER: <conclusion>[\s\S]*DISCARD: <reason>[\s\S]*When in doubt, DISCARD\./);
 });
 
-test("legacy decision agents cannot obtain permissions; Workers get their session tools auto-approved", () => {
+test("Workers get their session tools auto-approved while other permissions stay with the human", () => {
   const tool = (name) => ({ name, kind: "tool" });
-  assert.equal(orchestrationPermission("router", tool("mcp__superagent__superagent_read")).behavior, "deny");
-  assert.equal(orchestrationPermission("watchdog", tool("superagent_search")).behavior, "deny");
-  const denied = orchestrationPermission("router", tool("Bash"));
-  assert.equal(denied.behavior, "deny");
-  assert.match(denied.message, /decision-only/);
-  assert.equal(orchestrationPermission("router", { name: "ExitPlanMode", kind: "plan" }).behavior, "deny");
-  assert.equal(orchestrationPermission("watchdog", tool("Edit")).behavior, "deny");
   assert.deepEqual(orchestrationPermission("worker", tool("mcp__superagent__superagent_handback")), { behavior: "allow" });
+  assert.deepEqual(orchestrationPermission("worker", tool("superagent_unsubscribe")), { behavior: "allow" });
   assert.equal(orchestrationPermission("worker", tool("Bash")), null, "other worker permissions stay with the human");
   assert.equal(orchestrationPermission(null, tool("Bash")), null);
-  assert.equal(orchestrationPermission("router", tool("mcp__other__not_superagent_read_x")).behavior, "deny");
-});
-
-test("a legacy watchdog session receives no MCP tools", async (t) => {
-  const endpoint = await startDispatchMcpServer({ dispatch: async () => ({ threadId: "t", triggerId: "g", directDelivered: false, note: null }) });
-  t.after(() => endpoint.stop());
-  const transform = createSessionOpenTransform(() => endpoint, () => true, () => ["codex"]);
-  const request = {
-    agentId: "wd", workspaceId: null, provider: "codex/test", cwd: "/repo", reason: "create", purpose: "interactive",
-    title: null, labels: { "superagent.role": "watchdog" }, tools: [], env: {}, mcpServers: {},
-  };
-  const injected = transform(request);
-  assert.equal(injected, undefined);
-  assert.equal(isOrchestrationAgent({ "superagent.role": "watchdog" }), true);
+  assert.equal(isOrchestrationAgent({ "superagent.ticket": "tkt_1" }), true);
+  assert.equal(isOrchestrationAgent({}), false);
 });
 
 test("the worker unsubscribe tool can leave a single followed thread", async (t) => {

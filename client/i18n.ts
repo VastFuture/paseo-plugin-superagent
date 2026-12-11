@@ -1,8 +1,8 @@
 import { useEffect, useRef } from "react";
 import { defineTranslations, useRpc, useTranslation } from "@getpaseo/plugin/client";
 import { resolveLanguage, translator, type Translate } from "../shared/i18n";
-import { en } from "../shared/locales/en/index";
-import { zhCN } from "../shared/locales/zh-CN/index";
+import { en } from "../shared/locales/en";
+import { zhCN } from "../shared/locales/zh-CN";
 import { superagentSetLocaleRpc } from "../shared/rpc";
 
 /**

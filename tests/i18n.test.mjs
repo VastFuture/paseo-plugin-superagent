@@ -5,8 +5,8 @@ import ts from "typescript";
 import { defineTranslations } from "@getpaseo/plugin/client";
 import { PluginTranslationRuntime } from "@getpaseo/plugin/client/host";
 import { allTranslations, resolveLanguage, translate, translator } from "../shared/i18n.ts";
-import { en } from "../shared/locales/en/index.ts";
-import { zhCN } from "../shared/locales/zh-CN/index.ts";
+import { en } from "../shared/locales/en.ts";
+import { zhCN } from "../shared/locales/zh-CN.ts";
 import { relativeTime, stampTime, threadStatus, watchdogNoteLabel, patrolSummaryLabel } from "../shared/labels.ts";
 import { elapsedTime } from "../shared/execution.ts";
 import { settingsIssueText, superagentSettings } from "../shared/settings.ts";
@@ -110,11 +110,11 @@ test("daemon text follows the last reported language; plugin workspaces are reco
   setServerLanguage("zh-CN");
   try {
     assert.equal(serverT.lang, "zh-CN");
-    assert.deepEqual(workspaceTitles("labels.workspace.background"), ["Superagent 后台", "Superagent background"]);
+    assert.deepEqual(workspaceTitles("labels.workspace.default"), ["默认 workspace", "Default workspace"]);
   } finally {
     setServerLanguage("en");
   }
-  assert.deepEqual(allTranslations("labels.workspace.background").sort(), ["Superagent background", "Superagent 后台"].sort());
+  assert.deepEqual(allTranslations("labels.workspace.default").sort(), ["Default workspace", "默认 workspace"].sort());
 });
 
 /**
