@@ -54,6 +54,10 @@ The host `addChatFooterItem` injection (`WorkerChatFooter`) could cover the last
 
 Terminal tickets (`failed`/`completed`/`canceled`) can be archived from the tasks list: the action archives the Worker agent and owned workspace, sets `Ticket.archivedAt`, and hides the ticket from the panel, thread status, failed counts, and attention summaries. Retrying an archived ticket clears `archivedAt`. `tests/lifecycle.test.mjs` and `tests/chat-view.test.mjs` cover it; browser screenshot `_sandbox/superagent-commands/06-archive-terminal.png`.
 
+## Follow-up: composer history
+
+ArrowUp/ArrowDown on web recall sent messages per composer draft key (last 50), with a saved draft restored when moving past the newest entry; typing resets browsing. `tests/chat-ux-client.test.mjs` and the isolated browser check cover it.
+
 ## Verification
 
 Delivered on branch `fix/superagent-reliability`, commit `5911f31`, pushed.

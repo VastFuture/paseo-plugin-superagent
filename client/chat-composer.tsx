@@ -12,8 +12,10 @@ import { WorkerCommands, type CommandWorker } from "./worker-commands";
 import { useT } from "./i18n";
 
 const MAX_INPUT_HEIGHT = 200;
+const HISTORY_LIMIT = 50;
 const drafts = new Map<string, string>();
 const failedDrafts = new Map<string, { text: string; workerCommand: WorkerCommandTarget | null }>();
+const sentHistory = new Map<string, string[]>();
 
 type WebKeyPressEvent = NativeSyntheticEvent<TextInputKeyPressEventData & {
   shiftKey?: boolean; metaKey?: boolean; ctrlKey?: boolean; isComposing?: boolean; keyCode?: number;
@@ -50,6 +52,10 @@ export function ChatComposer({ theme, layout, metrics, placeholder, hint, disabl
   };
   const [focused, setFocused] = useState(false);
   const [contentHeight, setContentHeight] = useState(0);
+  const [historyIndex, setHistoryIndex] = useState(-1);
+  const historyDraft = useRef("");
+  const resetHistory = () => { setHistoryIndex(-1); historyDraft.current = ""; };
+  const changeText = (val: string) => { resetHistory(); setText(val); };
   const web = layout.platform === "web";
   const minHeight = web ? metrics.bubble.lineHeight * 2 + 4 : metrics.bubble.lineHeight + 9;
   const height = Math.min(MAX_INPUT_HEIGHT, Math.max(minHeight, contentHeight));
@@ -61,14 +67,46 @@ export function ChatComposer({ theme, layout, metrics, placeholder, hint, disabl
     const target = workerCommand;
     setBusy(true);
     setText("");
+    resetHistory();
     try {
-      if (!(await onSubmit(value, target ?? undefined))) setFailed({ text: value, workerCommand: target });
+      if (await onSubmit(value, target ?? undefined)) {
+        const list = sentHistory.get(draftKey) ?? [];
+        if (list[list.length - 1] !== value) list.push(value);
+        sentHistory.set(draftKey, list.slice(-HISTORY_LIMIT));
+      } else setFailed({ text: value, workerCommand: target });
     } finally { setBusy(false); }
   };
 
   const onKeyPress = (event: WebKeyPressEvent) => {
     const n = event.nativeEvent;
-    if (n.key !== "Enter" || n.isComposing || n.keyCode === 229 || n.shiftKey) return;
+    if (n.isComposing || n.keyCode === 229) return;
+    if (n.key === "ArrowUp" || n.key === "ArrowDown") {
+      const list = sentHistory.get(draftKey) ?? [];
+      if (!list.length) return;
+      if (n.key === "ArrowUp") {
+        if (historyIndex < 0 && text !== "") return;
+        if (historyIndex < 0) historyDraft.current = text;
+        const next = historyIndex < 0 ? list.length - 1 : Math.max(0, historyIndex - 1);
+        setHistoryIndex(next);
+        setWorkerCommand(null);
+        setText(list[next]);
+        event.preventDefault();
+        return;
+      }
+      if (historyIndex < 0) return;
+      event.preventDefault();
+      if (historyIndex < list.length - 1) {
+        setHistoryIndex(historyIndex + 1);
+        setWorkerCommand(null);
+        setText(list[historyIndex + 1]);
+      } else {
+        setHistoryIndex(-1);
+        setWorkerCommand(null);
+        setText(historyDraft.current);
+      }
+      return;
+    }
+    if (n.key !== "Enter" || n.shiftKey) return;
     if (readWebSendShortcut() === "mod-enter" && !n.metaKey && !n.ctrlKey) return;
     event.preventDefault();
     void send();
@@ -83,7 +121,7 @@ export function ChatComposer({ theme, layout, metrics, placeholder, hint, disabl
     <View style={{ paddingHorizontal: layout.compact ? space.md : space.lg, paddingBottom: layout.compact ? space.md : space.lg, alignItems: "center" }}>
       {text.startsWith("/") && workers.length ? <View style={{ width: "100%", maxWidth: metrics.maxWidth, backgroundColor: theme.colors.surface1, borderRadius: radius.bubble, borderWidth: HAIRLINE, borderColor: theme.colors.border, padding: space.md }}>
         <WorkerCommands hostId={hostId} threadId={threadId ?? ""} workers={workers} theme={theme}
-          onPick={(worker, command) => { commandToken.current = command; setText(`/${command} `); setWorkerCommand({ ticketId: worker.id, agentId: worker.workerAgentId }); }} />
+          onPick={(worker, command) => { resetHistory(); commandToken.current = command; setText(`/${command} `); setWorkerCommand({ ticketId: worker.id, agentId: worker.workerAgentId }); }} />
       </View> : null}
       <View style={{
         width: "100%", maxWidth: metrics.maxWidth, gap: layout.compact ? space.sm : space.md,
@@ -97,7 +135,7 @@ export function ChatComposer({ theme, layout, metrics, placeholder, hint, disabl
             onLayout={(e) => setContentHeight(e.nativeEvent.layout.height)} style={{ position: "absolute", left: 0, right: 0, top: 0, opacity: 0, ...inputFont }}>
             {!text ? " " : text.endsWith("\n") ? `${text} ` : text}
           </Text>
-          <TextInput value={text} onChangeText={setText} placeholder={placeholder} placeholderTextColor={withAlpha(theme.colors.foregroundMuted, 0.75)}
+          <TextInput value={text} onChangeText={changeText} placeholder={placeholder} placeholderTextColor={withAlpha(theme.colors.foregroundMuted, 0.75)}
             accessibilityLabel={t("chat.composer.inputA11y")} multiline scrollEnabled={contentHeight > MAX_INPUT_HEIGHT}
             onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onKeyPress={web && !layout.compact ? onKeyPress : undefined}
             style={{ height, padding: 0, margin: 0, color: theme.colors.foreground, textAlignVertical: "top", ...inputFont, ...(web ? { outlineStyle: "none" } as object : {}) }} />
@@ -122,6 +160,7 @@ export function ChatComposer({ theme, layout, metrics, placeholder, hint, disabl
         </View>
         <Pressable accessibilityRole="button" accessibilityLabel={t("sidebar.workbench.restore")} onPress={() => {
           if (text.trim()) return;
+          resetHistory();
           setText(failed.text);
           setWorkerCommand(failed.workerCommand);
           setFailed(null);

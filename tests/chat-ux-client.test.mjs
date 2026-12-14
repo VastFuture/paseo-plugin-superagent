@@ -184,6 +184,44 @@ test("worker command selection pins its target and failed restore keeps that tar
   button(render(), "Send").props.onPress();
 });
 
+test("arrow keys recall sent message history and restore an empty draft", async () => {
+  const h = await harness("../client/chat-composer.tsx");
+  const sent = [];
+  const render = () => h.render(() => h.exports.ChatComposer({
+    theme, layout: { platform: "web", compact: false }, metrics: { bubble: { size: 15, lineHeight: 22 } },
+    hostId: "history-test", threadId: "thread-h", commandWorkers: [], hint: { icon: "Route", label: "Router" },
+    draftKey: "history", disabledReason: null,
+    onSubmit: async (text) => { sent.push(text); return true; },
+  }));
+  const input = () => nodes(render(), (n) => n.type === "TextInput")[0];
+  const key = (k) => input().props.onKeyPress({ nativeEvent: { key: k }, preventDefault() {} });
+  input().props.onChangeText("first");
+  key("Enter");
+  await new Promise(setImmediate);
+  input().props.onChangeText("second");
+  key("Enter");
+  await new Promise(setImmediate);
+  assert.deepEqual(sent, ["first", "second"]);
+  key("ArrowUp");
+  assert.equal(input().props.value, "second");
+  key("ArrowUp");
+  assert.equal(input().props.value, "first");
+  key("ArrowUp");
+  assert.equal(input().props.value, "first");
+  key("ArrowDown");
+  assert.equal(input().props.value, "second");
+  key("ArrowDown");
+  assert.equal(input().props.value, "");
+  input().props.onChangeText("draft");
+  key("ArrowUp");
+  assert.equal(input().props.value, "draft", "arrow up in a non-empty draft must leave the draft alone");
+  input().props.onChangeText("");
+  key("ArrowUp");
+  assert.equal(input().props.value, "second");
+  key("ArrowDown");
+  assert.equal(input().props.value, "");
+});
+
 test("tab rename publishes only after durable success and preserves the old title on failure", async () => {
   let response = deferred();
   const calls = [];
