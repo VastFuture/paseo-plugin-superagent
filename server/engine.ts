@@ -120,7 +120,7 @@ export class SuperagentEngine {
   private primed = false; private evalInFlight = false; private watchdogInFlight = false; private patrolInFlight = false;
   private currentEvalThread: string | null = null;
   private evalRuns = new Map<string, Deadline>();
-  private retiringTickets = new Set<string>(); private sendingWorkers = new Set<string>(); private engineInterrupts = new Set<string>(); private engineTurns = new Map<string, number>();
+  private retiringTickets = new Set<string>(); private sendingWorkers = new Set<string>(); private engineInterrupts = new Set<string>(); private engineTurns = new Map<string, number>(); private humanTurns = new Set<string>();
   private evalQueued = new Set<string>(); private sendingDeliveries = new Set<string>(); private providerNotes = new Set<string>();
   private batchTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private watchedTickets = new Map<string, symbol>();
@@ -168,6 +168,19 @@ export class SuperagentEngine {
       .catch((e) => console.error("[superagent] notification failed", e));
   }
 
+  async onWorkerTurnBefore(agentId: string): Promise<void> {
+    await this.store.ready;
+    if ((this.engineTurns.get(agentId) ?? 0) > 0) return;
+    const k = this.store.get().tickets.find((x) => x.workerAgentId === agentId && x.status === "waiting");
+    if (!k) return;
+    const now = new Date().toISOString();
+    this.humanTurns.add(k.id);
+    await this.patchTicket(k.id, (target) => {
+      if (target.status !== "waiting" || target.workerAgentId !== agentId) return;
+      target.status = "running"; target.startedAt = now; target.updatedAt = now;
+    });
+  }
+
   async onWorkerTurnAfter(agentId: string, outcome: PluginTurnOutcome): Promise<void> {
     await this.store.ready;
     const k = this.store.get().tickets.find((x) => x.workerAgentId === agentId && ["running", "launching"].includes(x.status));
@@ -176,7 +189,7 @@ export class SuperagentEngine {
     const engineInterrupted = this.engineInterrupts.delete(k.id);
     if (outcome.kind === "canceled") {
       // An engine interrupt (watchdog/reload) expects the next turn to continue; every other cancel pauses.
-      if (engineInterrupted) { this.watchTicket(k.id); return; }
+      if (engineInterrupted) { this.markEngineTurn(agentId); this.watchTicket(k.id); return; }
       await this.pauseHumanTurn(k.id, agentId, k.attempts, k.startedAt ?? null, false);
       return;
     }
@@ -201,6 +214,7 @@ export class SuperagentEngine {
   }
 
   private async pauseHumanTurn(ticketId: string, agentId: string, attempt: number, startedAt: string | null, done: boolean): Promise<void> {
+    this.humanTurns.delete(ticketId);
     this.watchedTickets.delete(ticketId);
     const report = done ? await harvestReport(this.requirePaseo(), agentId) : null;
     const now = new Date().toISOString();
@@ -1202,6 +1216,10 @@ export class SuperagentEngine {
     const paseo = this.requirePaseo(), k = this.store.get().tickets.find((x) => x.id === ticketId);
     if (!k || (expectedAgentId && k.workerAgentId !== expectedAgentId) || !["running", "launching"].includes(k.status)) return;
     const { attempts: attempt, startedAt, workerAgentId } = k, done = failure === null;
+    if (this.humanTurns.delete(ticketId)) {
+      if (workerAgentId) await this.pauseHumanTurn(ticketId, workerAgentId, attempt, startedAt ?? null, done);
+      return;
+    }
     this.engineInterrupts.delete(ticketId);
     if (workerAgentId) this.engineTurns.delete(workerAgentId);
     if (workerAgentId && await this.syncWorkerPermissions(workerAgentId)) return;
@@ -1452,7 +1470,7 @@ export class SuperagentEngine {
         const agentId = k.workerAgentId;
         try {
           if (await this.syncWorkerPermissions(agentId)) { await this.remindRequestWait(k.id); continue; }
-          if (k.status !== "running") continue;
+          if (k.status !== "running" || this.humanTurns.has(k.id)) continue;
           const ref = await bounded(() => paseo.agents.ref(agentId).refresh(), "Worker refresh");
           if (ref?.agent.pendingPermissions?.length) { await this.syncWorkerPermissions(agentId); continue; }
           const { status } = ref?.agent ?? {}, timedOut = Date.now() - (k.startedAt ? Date.parse(k.startedAt) : Date.now()) > this.settingsValues.workerTimeoutMin * 60_000;

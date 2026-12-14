@@ -185,6 +185,7 @@ const contribute: PluginServerContribution = (server: PluginServerContext) => {
       await ctx.paseo.agents.ref(agent.id).respondToPermission({ requestId: request.id, response: decision }).catch((e) => console.error("[superagent] permission response failed", e));
     })),
     server.addHook("agent.permission.after", ({ agent, requestId, resolution }, ctx) => trackHook(async () => { engine.prime(ctx.paseo); await store.ready; await engine.workerPermissionResolved(agent.id, { requestId, resolution }); })),
+    server.addHook("agent.turn.before", ({ agent }, ctx) => trackHook(async () => { engine.prime(ctx.paseo); await engine.onWorkerTurnBefore(agent.id); })),
     server.addHook("agent.turn.after", ({ agent, outcome }, ctx) => trackHook(async () => { engine.prime(ctx.paseo); await engine.onWorkerTurnAfter(agent.id, outcome); })),
     server.addHook("agent.create.after", (_p, ctx) => trackHook(async () => { engine.prime(ctx.paseo); })),
     server.addHook("workspace.create.after", (_p, ctx) => trackHook(async () => { engine.prime(ctx.paseo); })),

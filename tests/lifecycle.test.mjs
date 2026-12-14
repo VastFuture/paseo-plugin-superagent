@@ -3608,6 +3608,33 @@ test("an engine-initiated completed turn still reports to the Router", async t =
   assert.ok(f.state.triggers.some((tr) => tr.kind === "report"));
 });
 
+test("a host-started turn on a waiting Worker shows running and pauses back to waiting", async t => {
+  const f = fixture(t, "waiting");
+  await f.engine.onWorkerTurnBefore("worker");
+  assert.equal(f.ticket.status, "running");
+  await f.engine.onWorkerTurnAfter("worker", { kind: "completed" });
+  assert.equal(f.ticket.status, "waiting");
+  assert.equal(f.ticket.report, "work completed");
+  assert.deepEqual(f.calls.evals, []);
+  assert.equal(f.state.triggers.length, 0);
+});
+
+test("an engine-marked turn on a waiting Worker is not claimed as a host turn", async t => {
+  const f = fixture(t, "waiting");
+  f.engine.engineTurns.set("worker", 1);
+  await f.engine.onWorkerTurnBefore("worker");
+  assert.equal(f.ticket.status, "waiting");
+});
+
+test("a host turn settled by an idle refresh pauses without reporting to the Router", async t => {
+  const f = fixture(t, "waiting");
+  await f.engine.onWorkerTurnBefore("worker");
+  await f.engine.settleTicketRun("ticket", null, "worker");
+  assert.equal(f.ticket.status, "waiting");
+  assert.deepEqual(f.calls.evals, []);
+  assert.equal(f.state.triggers.length, 0);
+});
+
 test("watchdog skips an interrupt if the Worker finishes during inference", async t => {
   const f = fixture(t, "running");
   f.values.watchdogEnabled = true;

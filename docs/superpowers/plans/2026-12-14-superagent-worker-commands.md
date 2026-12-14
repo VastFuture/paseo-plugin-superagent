@@ -42,8 +42,9 @@ Approved scope: a host-initiated cancel or a host-typed turn must pause the Work
 - `server/engine.ts` `onWorkerTurnAfter`: consumes an engine-turn marker. `canceled` pauses the ticket to `waiting` (stays subscribed) unless an engine interrupt (watchdog/reload) caused it; a turn with no engine marker is host-driven and pauses without retry or Router report.
 - `pauseHumanTurn`: guarded pause by agent/attempt/startedAt (harvests a completed report for the ticket card); no retry, no `Worker failed` report, no Router eval.
 - `engineTurns` is marked by every engine send (`sendToWorker`, launch, retry continue); `engineInterrupts` marks watchdog interrupt and timeout reload so those aborted turns keep running.
+- `agent.turn.before` (`onWorkerTurnBefore`) marks a host-started turn on a `waiting` Worker as `running` and resets `startedAt`; `humanTurns` keeps idle/reconcile settles from reporting it to Router, and the turn-end returns to `waiting`.
 - Consequence: follow-up messages keep steering the same Worker instead of Router dispatching a new one.
-- Tests: host cancel pauses; host completed/failed turn pauses and stays addressable; engine interrupt keeps running; engine completed turn still reports to Router.
+- Tests: host cancel pauses; host completed/failed turn pauses and stays addressable; engine interrupt keeps running; engine completed turn still reports to Router; host-started turn on a waiting Worker shows running then pauses back.
 
 ## Follow-up: worker chat toolbar
 
