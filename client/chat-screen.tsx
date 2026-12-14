@@ -8,7 +8,7 @@ import { SUBSCRIBED_STATUSES } from "../shared/model";
 import { buildChatEntries } from "../shared/chat";
 import { closeChatTab, entryChatTab, openChatTab } from "../shared/chat-tabs";
 import { directTickets, followsOf } from "../shared/execution";
-import type { WorkerCommandTarget } from "../shared/model";
+import type { DispatchImage, WorkerCommandTarget } from "../shared/model";
 import { TYPE } from "../shared/design";
 import { markdownPreview, relativeTime, threadStatus, ticketStatusLabel, ticketStatusTone } from "../shared/labels";
 import { superagentDispatchRpc, superagentResendTriggerRpc, superagentUnsubscribeRpc } from "../shared/rpc";
@@ -103,12 +103,12 @@ export function ChatScreen(props: ChatScreenProps) {
   }, [detailData, snapshot, thread, tickets, t]);
 
   const dispatch = useRpc(superagentDispatchRpc), resend = useRpc(superagentResendTriggerRpc), unsubscribe = useRpc(superagentUnsubscribeRpc), queryClient = useQueryClient(), toast = useToast();
-  const submit = async (text: string, workerCommand?: WorkerCommandTarget): Promise<boolean> => {
+  const submit = async (text: string, workerCommand?: WorkerCommandTarget, images?: DispatchImage[]): Promise<boolean> => {
     const target = threadId;
     const id = ++pendingId.current;
     setPending((current) => [...current, { id, text, threadId: target, triggerId: null }]);
     try {
-      const res = await dispatch({ task: text, ...(target ? { threadId: target } : {}), ...(workerCommand ? { workerCommand } : {}) });
+      const res = await dispatch({ task: text, ...(target ? { threadId: target } : {}), ...(workerCommand ? { workerCommand } : {}), ...(images?.length ? { images } : {}) });
       setPending((current) => current.map((item) => item.id === id ? { ...item, threadId: res.threadId, triggerId: res.triggerId } : item));
       if (!target) {
         updateTabs((cur) => openChatTab(cur, res.threadId, false));

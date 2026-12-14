@@ -58,6 +58,12 @@ Terminal tickets (`failed`/`completed`/`canceled`) can be archived from the task
 
 ArrowUp/ArrowDown on web recall sent messages per composer draft key (last 50), with a saved draft restored when moving past the newest entry; typing resets browsing. `tests/chat-ux-client.test.mjs` and the isolated browser check cover it.
 
+## Follow-up: image attachments and persistent history
+
+- Composer attaches images by file picker or clipboard paste on web/desktop (max 4, 10 MiB each, 20 MiB total), shows removable chips, sends base64 images with text through `superagent.dispatch` only to subscribed Workers (or a pinned command target); rejects image messages with no subscribed Worker; failed sends keep text + images for restore; image triggers are not resendable.
+- Sent-message history persists in `localStorage` per composer draft key (last 50), and arrow-key handling is attached for all web layouts (Enter-to-send still respects compact layout).
+- Browser evidence `_sandbox/superagent-commands/07-image-attached.png`; reload/paste/history persistence verified.
+
 ## Verification
 
 Delivered on branch `fix/superagent-reliability`, commit `5911f31`, pushed.

@@ -18,7 +18,7 @@ import { imQuestionNotice, parseImAnswerCommand, parseImQuestionAnswers, type Im
 import {
   canRespondToWorkerPermission, dispatchMandateIssue, newId, truncate,
   MAX_SPECULATIVE_TICKETS, SUBSCRIBED_STATUSES, TERMINAL_TICKET_STATUSES,
-  type Decision, type ImCardSubmission, type ImDelivery, type PendingAction, type ProviderCommand, type RouterAction, type SuperagentSnapshot,
+  type Decision, type DispatchImage, type ImCardSubmission, type ImDelivery, type PendingAction, type ProviderCommand, type RouterAction, type SuperagentSnapshot,
   type SuperagentState, type Thread, type Ticket, type Trigger, type TriggerOrigin, type WatchdogState,
   type WorkerRequest, type WorkerResponse, type WorkerCommandTarget, WorkerRequestSchema,
 } from "../shared/model";
@@ -96,6 +96,7 @@ export interface DispatchInput {
   replyToAgentId?: string; kind?: "manual" | "agent"; origin?: TriggerOrigin;
   threadKey?: string; replyTo?: string[]; imCardSubmission?: ImCardSubmission;
   workerCommand?: WorkerCommandTarget;
+  images?: DispatchImage[];
 }
 
 function imReceiptKey(input: DispatchInput): string | null {
@@ -410,11 +411,16 @@ export class SuperagentEngine {
       imCardSubmission: admission.status !== "filtered" && input.origin && !input.context ? input.imCardSubmission : undefined,
       status: admission.status,
       ...(input.workerCommand ? { workerCommand: input.workerCommand } : {}),
+      ...(input.images?.length ? { images: input.images.map(({ mimeType, name }) => ({ mimeType, ...(name ? { name } : {}) })) } : {}),
       ...(resend ? { resendOf: resend.id } : {}),
       note: admission.status === "pending" ? (queuedBeforeStart ? QUEUED_BEFORE_START : null) : (admission.note ?? null),
     });
 
     const direct = input.context || admission.status === "filtered" || input.workerCommand ? [] : this.subscribedTickets(state, thread.id).filter((k) => k.workerAgentId);
+    if (input.images?.length) {
+      if (!input.workerCommand && !direct.length) throw new Error("Images can only be sent to a subscribed Worker; open or resume a Worker first");
+      if (input.images.reduce((sum, image) => sum + image.data.length, 0) > 28_000_000) throw new Error("Images exceed the 20 MiB total limit");
+    }
     const update = input.origin ? this.store.durableUpdate.bind(this.store) : this.store.update.bind(this.store);
     await update((next) => {
       if (!next.threads.some((th) => th.id === thread!.id)) next.threads.push(thread!);
@@ -438,7 +444,7 @@ export class SuperagentEngine {
     if (queuedBeforeStart) return { threadId: thread.id, triggerId: trigger.id, directDelivered: false, note: "queued until the orchestrator engine starts" };
     if (input.workerCommand) {
       const target = input.workerCommand;
-      const out = await this.sendToWorker(target.ticketId, text, "steer");
+      const out = await this.sendToWorker(target.ticketId, text, "steer", () => {}, input.images);
       if (out.ok) {
         await this.store.update((next) => {
           const tr = next.triggers.find((x) => x.id === trigger.id);
@@ -452,7 +458,7 @@ export class SuperagentEngine {
       });
       throw new Error(out.error);
     }
-    if (direct.length && await this.deliverDirect(trigger, direct)) return { threadId: thread.id, triggerId: trigger.id, directDelivered: true, note: null };
+    if (direct.length && await this.deliverDirect(trigger, direct, input.images)) return { threadId: thread.id, triggerId: trigger.id, directDelivered: true, note: null };
     this.scheduleEval(thread.id);
     return { threadId: thread.id, triggerId: trigger.id, directDelivered: false, note: null };
   }
@@ -719,7 +725,7 @@ export class SuperagentEngine {
     return { threadId, quote };
   }
 
-  private async deliverDirect(trigger: Trigger, tickets: Ticket[]): Promise<boolean> {
+  private async deliverDirect(trigger: Trigger, tickets: Ticket[], images?: DispatchImage[]): Promise<boolean> {
     const thread = this.store.get().threads.find((th) => th.id === trigger.threadId);
     if (!thread || (trigger.origin && !matchesConversation(thread, trigger.origin))) return false;
     await this.refreshThreadRequests(thread.id);
@@ -730,7 +736,7 @@ export class SuperagentEngine {
     for (const k of tickets) {
       if (!ticketInConversation(this.store.get(), k, thread.id)) continue;
       const origin = k.threadId !== thread.id ? `[thread ${thread.id} "${truncate(thread.title, 60)}"] ` : "";
-      const out = await this.sendToWorker(k.id, `${origin}${prefix}${quoted}${trigger.text}`, "steer");
+      const out = await this.sendToWorker(k.id, `${origin}${prefix}${quoted}${trigger.text}`, "steer", () => {}, images);
       if (out.ok) delivered.push(k.id); else failures.push(`${k.id}: ${truncate(out.error, 120)}`);
     }
     await this.store.update((next) => {
@@ -742,7 +748,7 @@ export class SuperagentEngine {
     return delivered.length > 0;
   }
 
-  private async sendToWorker(ticketId: string, text: string, mode: "steer" | "interrupt", check: () => void = () => {}): Promise<{ ok: true } | { ok: false; error: string }> {
+  private async sendToWorker(ticketId: string, text: string, mode: "steer" | "interrupt", check: () => void = () => {}, images?: DispatchImage[]): Promise<{ ok: true } | { ok: false; error: string }> {
     const paseo = this.requirePaseo(), ticket = this.store.get().tickets.find((k) => k.id === ticketId);
     if (!ticket?.workerAgentId) return { ok: false, error: `ticket ${ticketId} has no worker to receive messages` };
     if (await this.syncWorkerPermissions(ticket.workerAgentId)) return { ok: false, error: `ticket ${ticketId} is awaiting input; use respond with its requestId, not steer` };
@@ -751,7 +757,10 @@ export class SuperagentEngine {
     if (mode === "interrupt") this.engineInterrupts.add(ticketId);
     this.markEngineTurn(ticket.workerAgentId);
     this.sendingWorkers.add(ticketId);
-    try { await bounded(() => paseo.agents.ref(ticket.workerAgentId!).send(text, { activeTurnBehavior: mode }), "Worker message"); }
+    try {
+      const options = { activeTurnBehavior: mode, ...(images?.length ? { images: images.map(({ data, mimeType }) => ({ data, mimeType })) } : {}) };
+      await bounded(() => paseo.agents.ref(ticket.workerAgentId!).send(text, options), "Worker message");
+    }
     catch (error) { this.sendingWorkers.delete(ticketId); this.engineInterrupts.delete(ticketId); this.unmarkEngineTurn(ticket.workerAgentId); return { ok: false, error: error instanceof Error ? error.message : String(error) }; }
     try {
       await this.patchTicket(ticketId, (k) => { check(); if (k.status === "waiting") { k.status = "running"; k.startedAt = k.updatedAt = new Date().toISOString(); k.lastError = null; } });

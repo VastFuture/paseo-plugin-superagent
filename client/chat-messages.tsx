@@ -149,6 +149,10 @@ function UserBubble({ entry, theme, metrics, sending = false, onResend }: { entr
     <View style={{ alignSelf: "flex-end", alignItems: "flex-end", maxWidth: metrics.compact ? "86%" : 560 }}>
       <View style={{ minWidth: 0, backgroundColor: theme.colors.surface2, borderRadius: radius.bubble, borderTopRightRadius: radius.bubbleTail, padding: space.lg, opacity: sending ? 0.7 : 1 }}>
         <Text selectable numberOfLines={long && !open ? 14 : undefined} style={{ color: theme.colors.foreground, fontSize: metrics.bubble.size, lineHeight: metrics.bubble.lineHeight }}>{entry.text}</Text>
+        {entry.images ? <View style={{ marginTop: space.xs, flexDirection: "row", alignItems: "center", gap: 4 }}>
+          <Icon name="Image" size={12} color={theme.colors.foregroundMuted} />
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: TYPE.caption.size, lineHeight: TYPE.caption.lineHeight }}>{t("chat.messages.images", { count: entry.images })}</Text>
+        </View> : null}
         {long ? <View style={{ marginTop: space.sm }}><TextButton theme={theme} label={open ? t("chat.collapse") : t("chat.expandAll")} onPress={() => setOpen((v) => !v)} /></View> : null}
       </View>
       <View style={{ flexDirection: "row-reverse", flexWrap: "wrap", alignItems: "center", minHeight: 24, marginTop: space.xs, columnGap: space.sm }}>

@@ -57,7 +57,7 @@ export const zhCN: Translation<typeof en> = {
     },
     disabled: { loadingConversation: "正在读取对话", statusUnavailable: "状态不可用,请先重试", loadingConfig: "正在读取配置", needInference: "请先在 Superagent 设置中配置推理 API 和 Router 模型", },
     sidebar: { show: "显示侧栏", hide: "收起侧栏", open: "任务、对话与状态", },
-    composer: { placeholderReply: "继续对话…", placeholderNew: "描述要交给 Superagent 的任务…", inputA11y: "发送给 Superagent 的消息", send: "发送", },
+    composer: { placeholderReply: "继续对话…", placeholderNew: "描述要交给 Superagent 的任务…", inputA11y: "发送给 Superagent 的消息", send: "发送", attachImage: "添加图片", removeImage: "移除图片", imagesOnly: "仅支持图片文件", imageLimit: "每条消息最多 {{count}} 张图片", imageTooLarge: "每张图片不能超过 {{size}}", imageTotal: "图片总计不能超过 {{size}}", },
     commands: {
       loading: "正在读取 Worker 命令…", empty: "这个 Worker 在此没有可用的命令。", none: "没有可用的订阅 Worker 来接收命令。",
       error: "无法读取 Worker 命令：{{error}}", retry: "重试", target: "Worker：{{title}}", choose: "选择一条命令以固定到该 Worker。",
@@ -67,7 +67,7 @@ export const zhCN: Translation<typeof en> = {
       openSettings: "打开设置", recent: "继续最近的对话",
     },
     notFound: { message: "找不到这段对话,它可能已被清理。", closeTab: "关闭此标签", },
-    messages: { truncated: "只显示最近的记录", sending: "发送中", copyMessage: "复制消息", copyReply: "复制答复", openWorkerSession: "打开 Worker 会话:{{title}}", expand: "展开{{label}}", resend: "重发", resending: "重发中…", resendFailed: "重发失败：{{error}}", },
+    messages: { truncated: "只显示最近的记录", sending: "发送中", copyMessage: "复制消息", copyReply: "复制答复", openWorkerSession: "打开 Worker 会话:{{title}}", expand: "展开{{label}}", resend: "重发", resending: "重发中…", resendFailed: "重发失败：{{error}}", images: "{{count}} 张图片", },
     requests: {
       question: "{{title}} 发来的提问", permission: "{{title}} 的权限请求", allow: "允许一次", deny: "拒绝", answerInWorker: "在 Worker 会话中回答", multiSelect: "可选择多项", writeAnswer: "输入答案",
       otherAnswer: "其他答案", otherChoice: "其他（自由输入）", submitAnswer: "提交答案", questionProgress: "第 {{current}} 题，共 {{count}} 题", previousQuestion: "上一题", nextQuestion: "下一题",

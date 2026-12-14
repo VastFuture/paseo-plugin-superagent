@@ -28,6 +28,11 @@ export type ImCardSubmission = z.infer<typeof ImCardSubmissionSchema>;
 const WorkerRequestRefSchema = z.object({ ticketId: z.string(), agentId: z.string(), requestId: z.string() });
 export const WorkerCommandTargetSchema = z.object({ ticketId: z.string().min(1), agentId: z.string().min(1) }).strict();
 export type WorkerCommandTarget = z.infer<typeof WorkerCommandTargetSchema>;
+export const DispatchImageSchema = z.object({
+  data: z.string().min(1).max(15_000_000), mimeType: z.string().min(1).max(100).regex(/^image\//), name: z.string().max(120).optional(),
+}).strict();
+export type DispatchImage = z.infer<typeof DispatchImageSchema>;
+export const TriggerImageSchema = z.object({ mimeType: z.string(), name: z.string().optional() });
 export const ProviderCommandSchema = z.object({
   name: z.string().min(1), description: z.string().nullish(), argumentHint: z.string().nullish(),
   kind: z.enum(["command", "skill"]).nullish(),
@@ -42,6 +47,7 @@ export const TriggerSchema = z.object({
   origin: TriggerOriginSchema.nullish(), receivedAt: z.string(), status: z.enum(TRIGGER_STATUSES),
   note: z.string().nullish(), threadId: z.string().nullish(), workerRequest: WorkerRequestRefSchema.nullish(),
   workerCommand: WorkerCommandTargetSchema.nullish(),
+  images: z.array(TriggerImageSchema).optional(),
   imCardSubmission: ImCardSubmissionSchema.optional(),
   resendOf: z.string().min(1).optional(),
   quote: z.object({ triggerId: z.string().nullish(), sender: z.string().nullish(), text: z.string().nullish(), messageId: z.string().nullish() }).nullish(),

@@ -77,7 +77,7 @@ export const en = {
       needInference: "Configure the inference API and Router model in Superagent settings",
     },
     sidebar: { show: "Show sidebar", hide: "Hide sidebar", open: "Tasks, conversations and status", },
-    composer: { placeholderReply: "Continue the conversation…", placeholderNew: "Describe a task for Superagent…", inputA11y: "Message to Superagent", send: "Send", },
+    composer: { placeholderReply: "Continue the conversation…", placeholderNew: "Describe a task for Superagent…", inputA11y: "Message to Superagent", send: "Send", attachImage: "Attach image", removeImage: "Remove image", imagesOnly: "Only image files are supported", imageLimit: "Up to {{count}} images per message", imageTooLarge: "Each image must be {{size}} or smaller", imageTotal: "Images must total {{size}} or smaller", },
     commands: {
       loading: "Loading Worker commands…", empty: "This Worker offers no commands here.", none: "No subscribed Worker is available to take commands.",
       error: "Couldn't load Worker commands: {{error}}", retry: "Retry", target: "Worker: {{title}}", choose: "Pick a command to pin it to this Worker.",
@@ -90,7 +90,7 @@ export const en = {
     notFound: { message: "This conversation couldn't be found; it may have been cleaned up.", closeTab: "Close this tab", },
     messages: {
       truncated: "Showing only the most recent records", sending: "Sending", copyMessage: "Copy message", copyReply: "Copy reply", openWorkerSession: "Open Worker session: {{title}}",
-      expand: "Expand {{label}}", resend: "Resend", resending: "Resending…", resendFailed: "Resend failed: {{error}}",
+      expand: "Expand {{label}}", resend: "Resend", resending: "Resending…", resendFailed: "Resend failed: {{error}}", images: "{{count}} image(s)",
     },
     requests: {
       question: "Question from {{title}}", permission: "Permission request from {{title}}", allow: "Allow once", deny: "Deny", answerInWorker: "Answer in Worker session",

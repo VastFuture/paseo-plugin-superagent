@@ -3627,6 +3627,32 @@ test("a host-started turn on a waiting Worker shows running and pauses back to w
   assert.equal(f.state.triggers.length, 0);
 });
 
+test("an image message goes to the subscribed Worker and keeps no replay", async t => {
+  const f = fixture(t, "running");
+  const images = [{ data: "aGVsbG8=", mimeType: "image/png", name: "shot.png" }];
+  const result = await f.engine.dispatch({ threadId: "thread", task: "look at this", images });
+  assert.equal(result.directDelivered, true);
+  assert.deepEqual(f.calls.sends[0], { id: "worker", text: "look at this", options: { activeTurnBehavior: "steer", images: [{ data: "aGVsbG8=", mimeType: "image/png" }] } });
+  const trigger = f.state.triggers.find((tr) => tr.id === result.triggerId);
+  assert.deepEqual(trigger.images, [{ mimeType: "image/png", name: "shot.png" }]);
+  const entry = buildChatEntries([trigger], [], [], (key) => key)[0];
+  assert.equal(entry.resendable, false);
+  assert.equal(entry.images, 1);
+});
+
+test("image messages are rejected without a subscribed Worker and record nothing", async t => {
+  const f = fixture(t, "completed");
+  await assert.rejects(() => f.engine.dispatch({ threadId: "thread", task: "look", images: [{ data: "aGVsbG8=", mimeType: "image/png" }] }), /subscribed Worker/);
+  assert.deepEqual(f.calls.sends, []);
+  assert.equal(f.state.triggers.length, 0);
+});
+
+test("a slash command can carry images to its pinned Worker", async t => {
+  const f = fixture(t, "running");
+  await f.engine.dispatch({ threadId: "thread", task: "/review", workerCommand: { ticketId: "ticket", agentId: "worker" }, images: [{ data: "aGVsbG8=", mimeType: "image/png" }] });
+  assert.deepEqual(f.calls.sends[0].options.images, [{ data: "aGVsbG8=", mimeType: "image/png" }]);
+});
+
 test("an engine-marked turn on a waiting Worker is not claimed as a host turn", async t => {
   const f = fixture(t, "waiting");
   f.engine.engineTurns.set("worker", 1);
