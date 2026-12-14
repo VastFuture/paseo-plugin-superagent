@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { defineRpc, defineSubscription } from "@getpaseo/plugin";
-import { SuperagentSnapshotSchema } from "./model";
+import { ProviderCommandSchema, SuperagentSnapshotSchema, WorkerCommandTargetSchema } from "./model";
 import { ChatTabsSchema } from "./chat-tabs";
 import { WeixinStatusSchema } from "./weixin";
 import { FileKindSchema, FilePreviewSchema, MAX_STAT_PATHS } from "./file-preview";
@@ -39,12 +39,22 @@ export const superagentDispatchRpc = defineRpc({
     sender: z.string().max(120).optional(),
     context: z.boolean().optional(),
     replyToAgentId: z.string().optional(),
+    workerCommand: WorkerCommandTargetSchema.optional(),
   }),
   output: z.object({
     threadId: z.string(),
     triggerId: z.string(),
     directDelivered: z.boolean(),
     note: z.string().nullish(),
+  }),
+});
+
+export const superagentWorkerCommandsRpc = defineRpc({
+  name: "superagent.worker_commands",
+  input: z.object({ threadId: z.string().min(1), ticketId: z.string().min(1), agentId: z.string().min(1) }).strict(),
+  output: z.object({
+    commands: z.array(ProviderCommandSchema),
+    error: z.string().nullish(),
   }),
 });
 

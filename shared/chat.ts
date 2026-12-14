@@ -14,7 +14,7 @@ export const pendingWorkerRequests = (tickets: readonly Ticket[]): { ticket: Tic
 
 const USER_KINDS: readonly Trigger["kind"][] = ["manual", "agent", "feishu", "qq", "dingtalk", "wecom", "weixin"];
 export const canResendTrigger = (trigger: Trigger): boolean =>
-  trigger.kind === "manual" && trigger.sender === "user" && !trigger.origin && !trigger.context && !trigger.workerRequest && !trigger.imCardSubmission
+  trigger.kind === "manual" && trigger.sender === "user" && !trigger.origin && !trigger.context && !trigger.workerRequest && !trigger.imCardSubmission && !trigger.workerCommand
   && !/^(?:@\S+\s+)*[/／](?:approve|deny|answer)(?=\s|$)/i.test(trigger.text.trim());
 const DECISION_ICONS: Record<Decision["outcome"], string> = {
   dispatch: "Bot", steer: "CornerDownRight", respond: "ShieldCheck", cancel: "CircleSlash", retry: "RotateCcw",

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Platform, Pressable, Text, View, type ScrollView as NativeScrollView } from "react-native";
-import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
+import { Platform, Pressable, Text, View, type NativeSyntheticEvent, type ScrollView as NativeScrollView, type TextInputKeyPressEventData } from "react-native";
+import { Icon, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import type { SuperagentSnapshot } from "../shared/model";
 import { threadStatus, type StatusLabel } from "../shared/labels";
 import { TYPE } from "../shared/design";
@@ -16,7 +16,7 @@ export const threadBusy = (thread: Thread, snapshot: SuperagentSnapshot): boolea
 
 export function ChatTabBar({ tabIds, activeId, titles, snapshot, theme, compact, onSelect, onClose, onRename, trailing }: {
   tabIds: string[]; activeId: string | null; snapshot: SuperagentSnapshot | undefined;
-  titles?: Record<string, string>; onRename?(id: string): void;
+  titles?: Record<string, string>; onRename?(id: string, title: string): Promise<void>;
   theme: Theme; compact: boolean; onSelect(id: string | null): void; onClose(id: string | null): void; trailing?: ReactNode;
 }) {
   const t = useT();
@@ -55,7 +55,7 @@ export function ChatTabBar({ tabIds, activeId, titles, snapshot, theme, compact,
               : <Icon name="MessageSquare" size={12} color={theme.colors.foregroundMuted} />;
           return <Tab key={id} id={id} onLayout={measure(id)} label={titles?.[id] ?? th?.title ?? t("chat.tabs.conversation")} active={id === activeId}
             closable={closable} compact={compact} muted={th?.state === "closed"} status={status} indicator={indicator} theme={theme}
-            onSelect={() => onSelect(id)} onClose={() => onClose(id)} onRename={onRename ? () => onRename(id) : undefined} />;
+            onSelect={() => onSelect(id)} onClose={() => onClose(id)} onRename={onRename ? (title) => onRename(id, title) : undefined} />;
         })}
         {draft ? <Tab id={DRAFT} onLayout={measure(DRAFT)} label={t("chat.tabs.new")} active closable={closable} compact={compact} muted={false}
           status={null} indicator={<Icon name="SquarePen" size={STATUS_BOX} color={theme.colors.foreground} />} theme={theme}
@@ -76,24 +76,62 @@ export function ChatTabBar({ tabIds, activeId, titles, snapshot, theme, compact,
 
 function Tab({ id, label, active, closable, compact, muted, status, indicator, theme, onSelect, onClose, onRename, onLayout }: {
   id: string; label: string; active: boolean; closable: boolean; compact: boolean; muted: boolean; status: StatusLabel | null;
-  indicator: ReactNode; theme: Theme; onSelect(): void; onClose(): void; onRename?(): void; onLayout(e: { nativeEvent: { layout: { x: number; width: number } } }): void;
+  indicator: ReactNode; theme: Theme; onSelect(): void; onClose(): void; onRename?(title: string): void; onLayout(e: { nativeEvent: { layout: { x: number; width: number } } }): void;
 }) {
   const t = useT();
   const [hovered, setHovered] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(label);
+  const [busy, setBusy] = useState(false);
+  const draftRef = useRef(label);
+  const suppressBlur = useRef(false);
+  const saving = useRef(false);
   const tokens = chatTokens(theme);
   const showClose = closable && (active || (hovered && Platform.OS === "web"));
   const color = active || hovered ? theme.colors.foreground : theme.colors.foregroundMuted;
+  const startRename = () => { draftRef.current = label; setDraft(label); setEditing(true); };
+  const cancelRename = () => { suppressBlur.current = true; setEditing(false); };
+  const saveRename = () => {
+    if (!onRename || saving.current) return;
+    suppressBlur.current = true;
+    saving.current = true;
+    setBusy(true);
+    void Promise.resolve(onRename(draftRef.current)).then(() => setEditing(false)).catch(() => {}).finally(() => {
+      saving.current = false;
+      suppressBlur.current = false;
+      setBusy(false);
+    });
+  };
+  const onKeyPress = (event: NativeSyntheticEvent<TextInputKeyPressEventData & { isComposing?: boolean; keyCode?: number }>) => {
+    const { key, isComposing, keyCode } = event.nativeEvent;
+    if (key === "Escape") { event.preventDefault(); cancelRename(); return; }
+    if (key !== "Enter" || isComposing || keyCode === 229) return;
+    event.preventDefault();
+    saveRename();
+  };
   return (
     <View testID={`superagent-tab-${id}`} onLayout={onLayout} onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}
       style={{ flexDirection: "row", alignItems: "center", height: TAB_HEIGHT, maxWidth: compact ? 168 : 220, borderRadius: radius.block,
         backgroundColor: active ? tokens.pressed : hovered ? tokens.hover : "transparent", ...WEB_TRANSITION }}>
-      <Pressable accessibilityRole="tab" accessibilityState={{ selected: active }} accessibilityLabel={status ? `${label},${status.label}` : label}
-        onPress={onSelect} style={{ flexShrink: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6, height: TAB_HEIGHT, paddingLeft: space.sm, paddingRight: closable ? space.xs : space.sm }}>
-        <View style={{ width: STATUS_BOX, height: STATUS_BOX, alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{indicator}</View>
-        <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color, opacity: muted ? 0.7 : 1, fontSize: TYPE.label.size, lineHeight: TYPE.label.lineHeight, fontWeight: active ? "500" : "400" }}>{label}</Text>
-      </Pressable>
+      {editing ? (
+        <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.xs, paddingLeft: space.sm }}>
+          <TextInput accessibilityLabel={t("chat.tabs.title")} autoFocus selectTextOnFocus maxLength={80} value={draft} editable={!busy}
+            onChangeText={(value) => { draftRef.current = value; setDraft(value); }} onBlur={() => { if (!suppressBlur.current) saveRename(); }} onKeyPress={onKeyPress}
+            style={{ flex: 1, minWidth: 0, height: TAB_HEIGHT - 4, padding: 0, margin: 0, color: theme.colors.foreground, fontSize: TYPE.label.size, lineHeight: TYPE.label.lineHeight }} />
+          {compact ? <>
+            <Pressable accessibilityRole="button" accessibilityLabel={t("chat.tabs.cancel")} disabled={busy} onPressIn={() => { suppressBlur.current = true; }} onPress={cancelRename}
+              style={{ width: 28, height: 28, alignItems: "center", justifyContent: "center" }}><Icon name="X" size={13} color={theme.colors.foregroundMuted} /></Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel={t("chat.tabs.save")} disabled={busy} onPressIn={() => { suppressBlur.current = true; }} onPress={saveRename}
+              style={{ width: 28, height: 28, alignItems: "center", justifyContent: "center" }}><Icon name="Check" size={13} color={theme.colors.accent} /></Pressable>
+          </> : null}
+        </View>
+      ) : <Pressable accessibilityRole="tab" accessibilityState={{ selected: active }} accessibilityLabel={status ? `${label},${status.label}` : label}
+          onPress={onSelect} style={{ flexShrink: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6, height: TAB_HEIGHT, paddingLeft: space.sm, paddingRight: closable ? space.xs : space.sm }}>
+          <View style={{ width: STATUS_BOX, height: STATUS_BOX, alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{indicator}</View>
+          <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color, opacity: muted ? 0.7 : 1, fontSize: TYPE.label.size, lineHeight: TYPE.label.lineHeight, fontWeight: active ? "500" : "400" }}>{label}</Text>
+        </Pressable>}
       {onRename ? (
-        <Pressable accessibilityRole="button" accessibilityLabel={t("chat.tabs.renameTab", { label })} hitSlop={4} onPress={onRename}
+        <Pressable accessibilityRole="button" accessibilityLabel={t("chat.tabs.renameTab", { label })} hitSlop={4} onPress={startRename}
           style={({ pressed }) => ({ width: 28, height: 28, flexShrink: 0, alignItems: "center", justifyContent: "center", borderRadius: radius.chip, backgroundColor: pressed ? tokens.card.controlHover : "transparent" })}>
           <Icon name="SquarePen" size={12} color={theme.colors.foregroundMuted} />
         </Pressable>

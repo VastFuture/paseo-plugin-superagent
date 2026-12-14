@@ -51,6 +51,15 @@ function nodes(tree, predicate) {
   return [...(predicate(tree) ? [tree] : []), ...nodes(tree.props?.children, predicate)];
 }
 const button = (tree, label) => nodes(tree, (n) => n.props?.label === label || n.props?.accessibilityLabel === label)[0];
+// The harness render pass stops at component boundaries; call function components in place so their controls are reachable.
+const expand = (tree, call) => {
+  if (Array.isArray(tree)) return tree.map((v) => expand(v, call));
+  if (!tree || typeof tree !== "object") return tree;
+  if (typeof tree.type === "function") return expand(call(tree.type, tree.props), call);
+  return { ...tree, props: tree.props ? { ...tree.props, children: expand(tree.props.children, call) } : tree.props };
+};
+// Tab rows announce "<label>,<status>" for screen readers; match by the visible label prefix.
+const tabLabel = (h, label) => nodes(h.render(), (n) => n.props?.label === label || n.props?.accessibilityLabel === label || n.props?.accessibilityLabel?.startsWith(`${label},`))[0];
 
 test("resend shows a pending copy until the RPC settles and reports failure without deleting history", async () => {
   let response = deferred();
@@ -147,6 +156,34 @@ test("a failed send preserves both the original message and text typed during th
   assert.ok(nodes(render(), (n) => n.props?.children === "Original instruction").length);
 });
 
+test("worker command selection pins its target and failed restore keeps that target", async () => {
+  const response = deferred();
+  // harness's useQuery mock hands `snapshot` to every query; here it is the command catalog.
+  const h = await harness("../client/chat-composer.tsx", { snapshot: { commands: [{ name: "review", description: "Review changes", argumentHint: "[path]", kind: "command" }], error: null } });
+  const sent = [];
+  const workers = [{ id: "ticket-1", title: "API worker", workerAgentId: "agent-1" }];
+  const render = () => expand(h.render(() => h.exports.ChatComposer({
+    theme, layout: { platform: "web", compact: false }, metrics: { bubble: { size: 15, lineHeight: 22 } },
+    hostId: "command-test", threadId: "thread-1", commandWorkers: workers, hint: { icon: "Route", label: "Router" },
+    draftKey: "worker-command", disabledReason: null,
+    onSubmit: (text, workerCommand) => { sent.push([text, workerCommand]); return response.promise; },
+  })), (fn, props) => fn(props));
+  const input = () => nodes(render(), (n) => n.type === "TextInput")[0];
+  input().props.onChangeText("/");
+  const command = () => button(render(), "review");
+  assert.ok(command(), "command suggestion is missing");
+  command().props.onPress();
+  assert.equal(input().props.value, "/review ");
+  button(render(), "Send").props.onPress();
+  input().props.onChangeText("new text");
+  response.resolve(false);
+  await new Promise(setImmediate);
+  button(render(), "Restore to composer").props.onPress();
+  assert.deepEqual(JSON.stringify(sent), JSON.stringify([["/review", { ticketId: "ticket-1", agentId: "agent-1" }]]));
+  assert.equal(input().props.value, "new text");
+  button(render(), "Send").props.onPress();
+});
+
 test("tab rename publishes only after durable success and preserves the old title on failure", async () => {
   let response = deferred();
   const calls = [];
@@ -209,14 +246,149 @@ test("failed tab saves keep dirty state so a stale server snapshot cannot erase 
 });
 
 test("tabs expose a touch and keyboard rename control and use the custom title", async () => {
-  const h = await harness("../client/chat-tab-bar.tsx");
-  let renamed;
-  const tree = h.render(() => h.exports.ChatTabBar({ tabIds: ["a"], activeId: "a", titles: { a: "My title" }, theme, compact: true, snapshot: { threads: [], tickets: [] }, onSelect() {}, onClose() {}, onRename: (id) => { renamed = id; } }));
-  const tabNode = nodes(tree, (n) => n.props?.label === "My title")[0];
-  assert.ok(tabNode, "custom title appears instead of automatic title");
-  const tab = h.render(() => tabNode.type(tabNode.props));
-  const edit = button(tab, "Rename tab My title");
+  const h = await inlineTabHarness();
+  const edit = button(h.render(), "Rename tab My title");
   assert.ok(edit, "rename action does not require hover or a context menu");
   edit.props.onPress();
-  assert.equal(renamed, "a");
+  const input = h.input();
+  assert.ok(input, "pencil opens an input inside the tab instead of a modal");
+  assert.equal(input.props.value, "My title");
+  assert.equal(input.props.autoFocus, true);
+  assert.equal(input.props.selectTextOnFocus, true);
+  assert.equal(input.props.maxLength, 80);
+  assert.deepEqual(h.calls, []);
+});
+
+// Each component owns its hook slots; rendering Tab must not reuse ChatTabBar's refs.
+async function inlineTabHarness({ onRename, compact = true, titles = { a: "My title" } } = {}) {
+  const result = await build({ entryPoints: [fileURLToPath(new URL("../client/chat-tab-bar.tsx", import.meta.url))], bundle: true, format: "cjs", platform: "neutral", jsx: "automatic", external: ["react", "react/jsx-runtime", "react-native", "@getpaseo/*"], write: false });
+  const owners = new Map();
+  let hooks, cursor;
+  const useState = (initial) => {
+    const slots = hooks, i = cursor++;
+    if (!(i in slots)) slots[i] = typeof initial === "function" ? initial() : initial;
+    return [slots[i], (next) => { slots[i] = typeof next === "function" ? next(slots[i]) : next; }];
+  };
+  const jsx = (type, props) => ({ type, props });
+  const modules = {
+    react: { useState, useRef: (current) => useState({ current })[0], useEffect() {} },
+    "react/jsx-runtime": { jsx, jsxs: jsx },
+    "react-native": { Platform: { OS: "web" }, View: "View", Text: "Text", Pressable: "Pressable" },
+    "@getpaseo/plugin": plugin,
+    "@getpaseo/plugin/client": { defineTranslations, useTranslation: () => ({ locale: "en" }) },
+    "@getpaseo/plugin/client/ui": { Icon: "Icon", ScrollView: "ScrollView", TextInput: "TextInput" },
+    zod,
+  };
+  const sandbox = { module: { exports: {} }, require: (name) => { assert.ok(name in modules, name); return modules[name]; } };
+  sandbox.exports = sandbox.module.exports;
+  runInNewContext(result.outputFiles[0].text, sandbox);
+  const renderComponent = (fn, props) => {
+    if (!owners.has(fn)) owners.set(fn, []);
+    hooks = owners.get(fn); cursor = 0;
+    return fn(props);
+  };
+  const calls = [];
+  const props = { tabIds: ["a"], activeId: "a", titles, theme, compact, snapshot: { threads: [{ id: "a", title: "Automatic" }], tickets: [], engine: {} }, onSelect() {}, onClose() {}, onRename: (id, title) => { calls.push([id, title]); return onRename?.(id, title) ?? Promise.resolve(); } };
+  const render = () => {
+    const bar = renderComponent(sandbox.module.exports.ChatTabBar, props);
+    const tab = nodes(bar, (n) => n.props?.id === "a")[0];
+    return renderComponent(tab.type, tab.props);
+  };
+  return { calls, render, input: () => nodes(render(), (n) => n.type === "TextInput")[0], setTitles: (next) => { props.titles = next; } };
+}
+
+test("inline rename Enter and blur save once and publish only after success", async () => {
+  const response = deferred();
+  const h = await inlineTabHarness({ onRename: () => response.promise });
+  button(h.render(), "Rename tab My title").props.onPress();
+  h.input().props.onChangeText("New title");
+  const input = h.input();
+  input.props.onKeyPress({ nativeEvent: { key: "Enter" }, preventDefault() {} });
+  input.props.onBlur();
+  assert.deepEqual(h.calls, [["a", "New title"]]);
+  assert.ok(h.input(), "pending save keeps the editor open");
+  assert.equal(h.input().props.editable, false);
+  h.setTitles({ a: "New title" });
+  response.resolve();
+  await new Promise(setImmediate);
+  assert.equal(h.input(), undefined);
+  assert.ok(tabLabel(h, "New title"));
+});
+
+test("inline rename blur saves an empty value to restore the automatic title", async () => {
+  const h = await inlineTabHarness({ onRename: () => { h.setTitles({}); return Promise.resolve(); } });
+  button(h.render(), "Rename tab My title").props.onPress();
+  h.input().props.onChangeText("");
+  h.input().props.onBlur();
+  await new Promise(setImmediate);
+  assert.deepEqual(h.calls, [["a", ""]]);
+  assert.ok(tabLabel(h, "Automatic"));
+  button(h.render(), "Rename tab Automatic").props.onPress();
+  assert.equal(h.input().props.value, "Automatic");
+});
+
+test("inline rename Escape and compact cancel suppress blur saves", async () => {
+  for (const cancel of ["escape", "button"]) {
+    const h = await inlineTabHarness();
+    button(h.render(), "Rename tab My title").props.onPress();
+    h.input().props.onChangeText("Discard");
+    const input = h.input();
+    if (cancel === "escape") input.props.onKeyPress({ nativeEvent: { key: "Escape" }, preventDefault() {} });
+    else {
+      const control = button(h.render(), "Cancel");
+      assert.ok(control);
+      control.props.onPressIn();
+      input.props.onBlur();
+      control.props.onPress();
+    }
+    input.props.onBlur();
+    assert.deepEqual(h.calls, []);
+    assert.equal(h.input(), undefined);
+    assert.ok(tabLabel(h, "My title"));
+  }
+});
+
+test("inline rename ignores IME Enter and compact confirmation saves once", async () => {
+  const h = await inlineTabHarness();
+  button(h.render(), "Rename tab My title").props.onPress();
+  h.input().props.onChangeText("中文标题");
+  for (const data of [{ key: "Enter", isComposing: true }, { key: "Enter", keyCode: 229 }]) {
+    h.input().props.onKeyPress({ nativeEvent: data, preventDefault() {} });
+  }
+  assert.deepEqual(h.calls, []);
+  const save = button(h.render(), "Save");
+  assert.ok(save);
+  save.props.onPressIn();
+  h.input().props.onBlur();
+  save.props.onPress();
+  await new Promise(setImmediate);
+  assert.deepEqual(h.calls, [["a", "中文标题"]]);
+});
+
+test("inline rename keeps failed input for retry without publishing a new label", async () => {
+  const h = await inlineTabHarness({ onRename: async () => { throw new Error("offline"); } });
+  button(h.render(), "Rename tab My title").props.onPress();
+  h.input().props.onChangeText("Keep this");
+  h.input().props.onBlur();
+  await new Promise(setImmediate);
+  assert.equal(h.input().props.value, "Keep this");
+  assert.notEqual(h.input().props.editable, false);
+  assert.equal(button(h.render(), "Keep this"), undefined);
+  button(h.render(), "Save").props.onPress();
+  await new Promise(setImmediate);
+  assert.deepEqual(h.calls, [["a", "Keep this"], ["a", "Keep this"]]);
+});
+
+test("screen rename reports persistence errors and rethrows to keep inline editing open", async () => {
+  const errors = [];
+  const snapshot = { threads: [{ id: "a", title: "Task", state: "active", pendingTriggers: 0 }], tickets: [], decisions: [], triggers: [], engine: {}, chatTabs: { open: ["a"], last: "a", titles: { a: "Old" } } };
+  const h = await harness("../client/chat-screen.tsx", { timers: true, snapshot, rpc: async () => ({ ok: false, error: "disk full" }), toast: { error: (message) => errors.push(message) } });
+  const render = () => h.render(() => h.exports.ChatScreen({ theme, host: { id: "inline-screen" }, layout: { platform: "web", compact: true }, params: { threadId: "a" }, openSettings() {} }));
+  render();
+  const tabBar = nodes(render(), (n) => n.type?.name === "ChatTabBar")[0];
+  await assert.rejects(async () => tabBar.props.onRename("a", "New"), /disk full/);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /disk full/);
+  assert.equal(nodes(render(), (n) => n.type?.name === "ChatTabBar")[0].props.titles.a, "Old");
+  assert.equal(button(render(), "Tab name"), undefined);
 });

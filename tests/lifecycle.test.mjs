@@ -112,6 +112,7 @@ function fixture(t, status = "running", subscribed = true) {
     respond: async (id, { requestId }) => {
       controls.pendingPermissions.set(id, (controls.pendingPermissions.get(id) ?? []).filter((request) => request.id !== requestId));
     },
+    commands: async () => ({ commands: [{ name: "review", description: "Review", kind: "skill" }, { name: "compact", description: "Compact" }], error: null }),
   };
   const finishes = [];
   const handles = new Map();
@@ -122,6 +123,7 @@ function fixture(t, status = "running", subscribed = true) {
         workspaceId: controls.agentWorkspaces.get(id),
         pendingPermissions: controls.pendingPermissions.get(id) ?? [] } }),
       reload: async () => { calls.reloads.push(id); },
+      commands: () => controls.commands(id),
       send: async (text, options) => {
         calls.sends.push({ id, text, options });
         await controls.send(text, options);
@@ -254,6 +256,82 @@ function fixture(t, status = "running", subscribed = true) {
   t.after(() => engine.stop());
   return { engine, store, state, calls, controls, finishes, ref, values, paseo, inferenceRequest, ticket: state.tickets[0], daemonWorkspaces };
 }
+
+test("Worker command catalog uses the associated live session and preserves unclassified commands", async (t) => {
+  const { engine, controls } = fixture(t);
+  const result = await engine.workerCommands({ threadId: "thread", ticketId: "ticket", agentId: "worker" });
+  assert.deepEqual(result, await controls.commands());
+});
+
+test("selected slash command reaches only its pinned Worker as original text without Router evaluation", async (t) => {
+  const { engine, state, calls } = fixture(t);
+  state.tickets.push({ ...state.tickets[0], id: "second", workerAgentId: "second-worker" });
+  const result = await engine.dispatch({ threadId: "thread", task: "/review current diff", workerCommand: { ticketId: "ticket", agentId: "worker" } });
+  assert.equal(result.directDelivered, true);
+  assert.deepEqual(calls.sends, [{ id: "worker", text: "/review current diff", options: { activeTurnBehavior: "steer" } }]);
+  assert.deepEqual(calls.evals, []);
+  const trigger = state.triggers.find((tr) => tr.id === result.triggerId);
+  assert.deepEqual(trigger.workerCommand, { ticketId: "ticket", agentId: "worker" });
+  assert.equal(buildChatEntries([trigger], [], [], (key) => key)[0].resendable, false);
+});
+
+test("followed conversation slash command has no thread prefix", async (t) => {
+  const { engine, state, calls } = fixture(t);
+  state.threads.push({ ...state.threads[0], id: "followed", key: "manual:followed" });
+  state.tickets[0].follows = ["followed"];
+  await engine.dispatch({ threadId: "followed", task: "/review", workerCommand: { ticketId: "ticket", agentId: "worker" } });
+  assert.equal(calls.sends[0].text, "/review");
+});
+
+test("command target cannot escape its subscription, agent identity or conversation", async (t) => {
+  for (const mutate of [
+    (f) => { f.ticket.subscribed = false; },
+    (f) => { f.ticket.workerAgentId = "replacement"; },
+    (f) => { f.ticket.status = "completed"; },
+    (f) => { f.state.threads[0].state = "closed"; },
+    (f) => { f.ticket.retireRequested = true; },
+  ]) {
+    const f = fixture(t);
+    mutate(f);
+    const target = { threadId: "thread", ticketId: "ticket", agentId: "worker" };
+    await assert.rejects(() => f.engine.workerCommands(target));
+    await assert.rejects(() => f.engine.dispatch({ threadId: "thread", task: "/review", workerCommand: { ticketId: "ticket", agentId: "worker" } }));
+    assert.deepEqual(f.calls.sends, []);
+    assert.deepEqual(f.calls.evals, []);
+    assert.equal(f.state.triggers.length, 0);
+  }
+});
+
+test("catalog error, unadvertised command and approval command do not dispatch or enter Router", async (t) => {
+  const f = fixture(t);
+  for (const task of ["/missing", "/approve anything", "ordinary text"]) {
+    await assert.rejects(() => f.engine.dispatch({ threadId: "thread", task, workerCommand: { ticketId: "ticket", agentId: "worker" } }));
+  }
+  f.controls.commands = async () => ({ commands: [], error: "Provider cannot list commands" });
+  assert.equal((await f.engine.workerCommands({ threadId: "thread", ticketId: "ticket", agentId: "worker" })).error, "Provider cannot list commands");
+  await assert.rejects(() => f.engine.dispatch({ threadId: "thread", task: "/review", workerCommand: { ticketId: "ticket", agentId: "worker" } }), /Provider cannot list commands/);
+  assert.deepEqual(f.calls.sends, []);
+  assert.deepEqual(f.calls.evals, []);
+  assert.equal(f.state.triggers.length, 0);
+});
+
+test("failed command send is recorded but never falls back to Router or permits replay", async (t) => {
+  const f = fixture(t);
+  f.controls.send = async () => { throw new Error("offline"); };
+  await assert.rejects(() => f.engine.dispatch({ threadId: "thread", task: "/review", workerCommand: { ticketId: "ticket", agentId: "worker" } }), /offline/);
+  assert.equal(f.state.triggers[0].status, "failed");
+  assert.deepEqual(f.calls.evals, []);
+  await assert.rejects(() => f.engine.resendTrigger("thread", f.state.triggers[0].id));
+});
+
+test("pending approval blocks slash execution without answering permission or calling Router", async (t) => {
+  const f = fixture(t);
+  f.controls.pendingPermissions.set("worker", [{ id: "approval", name: "shell", kind: "permission" }]);
+  await assert.rejects(() => f.engine.dispatch({ threadId: "thread", task: "/review", workerCommand: { ticketId: "ticket", agentId: "worker" } }), /awaiting input/);
+  assert.deepEqual(f.calls.sends, []);
+  assert.deepEqual(f.calls.permissionResponses, []);
+  assert.deepEqual(f.calls.evals, []);
+});
 
 function markImThread(thread, origin = { channel: "feishu", accountId: "bot", chatId: "shared-chat" }, day = imDay(new Date())) {
   const key = imConversationKey(origin);
@@ -3467,6 +3545,67 @@ test("agent.turn.after settles running workers immediately and permission notice
   await f.engine.onWorkerTurnAfter("worker", { kind: "completed" });
   assert.equal(f.ticket.status, "waiting");
   assert.equal(f.ticket.report, "work completed");
+});
+
+test("a Worker turn canceled by the host pauses the ticket instead of reporting failure", async t => {
+  const f = fixture(t, "running");
+  await f.engine.onWorkerTurnAfter("worker", { kind: "canceled", reason: "Canceled by the host" });
+  assert.equal(f.ticket.status, "waiting");
+  assert.equal(f.ticket.subscribed, true);
+  assert.equal(f.ticket.lastError, null);
+  assert.deepEqual(f.calls.sends, []);
+  assert.deepEqual(f.calls.evals, []);
+  assert.equal(f.state.triggers.length, 0);
+  const before = f.state.tickets.length;
+  const result = await f.engine.dispatch({ threadId: "thread", task: "continue with the next step" });
+  assert.equal(f.state.tickets.length, before);
+  assert.equal(result.directDelivered, true);
+  assert.equal(f.calls.sends.at(-1).id, "worker");
+  assert.deepEqual(f.calls.evals, []);
+});
+
+test("a canceled turn caused by an engine interrupt keeps the Worker running", async t => {
+  const f = fixture(t, "running");
+  f.engine.engineInterrupts.add("ticket");
+  await f.engine.onWorkerTurnAfter("worker", { kind: "canceled", reason: "interrupted by watchdog" });
+  assert.equal(f.ticket.status, "running");
+  assert.deepEqual(f.calls.sends, []);
+  assert.deepEqual(f.calls.evals, []);
+  assert.equal(f.state.triggers.length, 0);
+});
+
+test("a human-directed completed turn keeps the Worker addressable without reporting to the Router", async t => {
+  const f = fixture(t, "running");
+  await f.engine.onWorkerTurnAfter("worker", { kind: "completed" });
+  assert.equal(f.ticket.status, "waiting");
+  assert.equal(f.ticket.subscribed, true);
+  assert.equal(f.ticket.report, "work completed");
+  assert.deepEqual(f.calls.evals, []);
+  assert.equal(f.state.triggers.length, 0);
+  const before = f.state.tickets.length;
+  const result = await f.engine.dispatch({ threadId: "thread", task: "add one more thing" });
+  assert.equal(f.state.tickets.length, before);
+  assert.equal(result.directDelivered, true);
+  assert.equal(f.calls.sends.at(-1).id, "worker");
+});
+
+test("a human-directed failed turn pauses instead of retrying or reporting failure", async t => {
+  const f = fixture(t, "running");
+  await f.engine.onWorkerTurnAfter("worker", { kind: "failed", error: { message: "boom" } });
+  assert.equal(f.ticket.status, "waiting");
+  assert.deepEqual(f.calls.sends, []);
+  assert.deepEqual(f.calls.evals, []);
+  assert.equal(f.state.triggers.length, 0);
+});
+
+test("an engine-initiated completed turn still reports to the Router", async t => {
+  const f = fixture(t, "running");
+  const first = await f.engine.dispatch({ threadId: "thread", task: "do the work" });
+  assert.equal(first.directDelivered, true);
+  await f.engine.onWorkerTurnAfter("worker", { kind: "completed" });
+  assert.equal(f.ticket.status, "waiting");
+  assert.ok(f.calls.evals.length >= 1);
+  assert.ok(f.state.triggers.some((tr) => tr.kind === "report"));
 });
 
 test("watchdog skips an interrupt if the Worker finishes during inference", async t => {

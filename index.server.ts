@@ -19,7 +19,7 @@ import {
   superagentInferenceModelsRpc, superagentPiModesRpc, superagentReadFileRpc, superagentRespondToPermissionRpc,
   superagentResendTriggerRpc, superagentRetryImDeliveryRpc, superagentRetryTicketRpc, superagentSaveChatTabsRpc, superagentSetLocaleRpc,
   superagentStateEventsSubscription, superagentStateRpc, superagentStatFilesRpc, superagentUnsubscribeRpc,
-  superagentWeixinAccountRpc, superagentWeixinStatusRpc,
+  superagentWeixinAccountRpc, superagentWeixinStatusRpc, superagentWorkerCommandsRpc,
 } from "./shared/rpc";
 import type { WeixinStatus } from "./shared/weixin";
 import { resolveLanguage } from "./shared/i18n";
@@ -51,6 +51,7 @@ const contribute: PluginServerContribution = (server: PluginServerContext) => {
     (input: I, ctx: PluginHandlerContext): O | Promise<O> => { engine.prime(ctx.paseo); return fn(input, ctx); };
 
   server.handle(superagentDispatchRpc, withPrime((i) => engine.dispatch(i)));
+  server.handle(superagentWorkerCommandsRpc, withPrime((i) => engine.workerCommands(i)));
   server.handle(superagentResendTriggerRpc, withPrime(({ threadId, triggerId }) => engine.resendTrigger(threadId, triggerId)));
   server.handle(superagentStateRpc, withPrime((i) => engine.snapshot(i)));
   server.handle(superagentForceEvalRpc, withPrime(async ({ threadId }) => { await engine.forceEval(threadId); return { ok: true, error: null }; }));

@@ -18,9 +18,9 @@ import { imQuestionNotice, parseImAnswerCommand, parseImQuestionAnswers, type Im
 import {
   canRespondToWorkerPermission, dispatchMandateIssue, newId, truncate,
   MAX_SPECULATIVE_TICKETS, SUBSCRIBED_STATUSES, TERMINAL_TICKET_STATUSES,
-  type Decision, type ImCardSubmission, type ImDelivery, type PendingAction, type RouterAction, type SuperagentSnapshot,
+  type Decision, type ImCardSubmission, type ImDelivery, type PendingAction, type ProviderCommand, type RouterAction, type SuperagentSnapshot,
   type SuperagentState, type Thread, type Ticket, type Trigger, type TriggerOrigin, type WatchdogState,
-  type WorkerRequest, type WorkerResponse, WorkerRequestSchema,
+  type WorkerRequest, type WorkerResponse, type WorkerCommandTarget, WorkerRequestSchema,
 } from "../shared/model";
 import { orchestrationPermission } from "./agent-mcp";
 import { approvalCode, describeRequest, needsHumanApproval, parseApprovalCommand, routerMayRespond, type ApprovalCommand } from "./approvals";
@@ -56,6 +56,13 @@ function makeTrigger(fields: Pick<Trigger, "kind" | "sender" | "threadKey" | "te
   return { id: newId("trg"), context: false, replyToAgentId: null, origin: null, receivedAt: new Date().toISOString(), status: "pending", note: null, quote: null, ...fields };
 }
 
+function parseSlashCommandName(text: string): string | null {
+  const trimmed = text.trim();
+  if (!/^[/／]/.test(trimmed)) return null;
+  if (/^[/／](?:approve|deny|answer)(?=\s|$)/i.test(trimmed)) return null;
+  return trimmed.slice(1).trim().split(/\s+/)[0] || null;
+}
+
 function latestOrigin(state: SuperagentState, threadId: string, opts: { onlyProcessed?: boolean; excludeWorkerRequest?: boolean } = {}): Trigger | undefined {
   return state.triggers.filter((tr) => tr.threadId === threadId
     && (opts.onlyProcessed ? ["evaluated", "delivered"].includes(tr.status) : tr.status !== "filtered")
@@ -88,6 +95,7 @@ export interface DispatchInput {
   title?: string; task: string; threadId?: string; sender?: string; context?: boolean;
   replyToAgentId?: string; kind?: "manual" | "agent"; origin?: TriggerOrigin;
   threadKey?: string; replyTo?: string[]; imCardSubmission?: ImCardSubmission;
+  workerCommand?: WorkerCommandTarget;
 }
 
 function imReceiptKey(input: DispatchInput): string | null {
@@ -112,7 +120,7 @@ export class SuperagentEngine {
   private primed = false; private evalInFlight = false; private watchdogInFlight = false; private patrolInFlight = false;
   private currentEvalThread: string | null = null;
   private evalRuns = new Map<string, Deadline>();
-  private retiringTickets = new Set<string>(); private sendingWorkers = new Set<string>();
+  private retiringTickets = new Set<string>(); private sendingWorkers = new Set<string>(); private engineInterrupts = new Set<string>(); private engineTurns = new Map<string, number>();
   private evalQueued = new Set<string>(); private sendingDeliveries = new Set<string>(); private providerNotes = new Set<string>();
   private batchTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private watchedTickets = new Map<string, symbol>();
@@ -164,7 +172,44 @@ export class SuperagentEngine {
     await this.store.ready;
     const k = this.store.get().tickets.find((x) => x.workerAgentId === agentId && ["running", "launching"].includes(x.status));
     if (!k || await this.syncWorkerPermissions(agentId)) return;
-    await this.settleTicketRun(k.id, outcome.kind === "completed" ? null : outcome.kind === "failed" ? outcome.error.message || "turn failed" : outcome.reason || "turn canceled", agentId);
+    const engineInitiated = this.takeEngineTurn(agentId);
+    const engineInterrupted = this.engineInterrupts.delete(k.id);
+    if (outcome.kind === "canceled") {
+      // An engine interrupt (watchdog/reload) expects the next turn to continue; every other cancel pauses.
+      if (engineInterrupted) { this.watchTicket(k.id); return; }
+      await this.pauseHumanTurn(k.id, agentId, k.attempts, k.startedAt ?? null, false);
+      return;
+    }
+    if (!engineInitiated) {
+      // A turn the host started from the Worker chat must not become a task result or auto-retry.
+      await this.pauseHumanTurn(k.id, agentId, k.attempts, k.startedAt ?? null, outcome.kind === "completed");
+      return;
+    }
+    await this.settleTicketRun(k.id, outcome.kind === "failed" ? outcome.error.message || "turn failed" : null, agentId);
+  }
+
+  private markEngineTurn(agentId: string): void { this.engineTurns.set(agentId, (this.engineTurns.get(agentId) ?? 0) + 1); }
+  private takeEngineTurn(agentId: string): boolean {
+    const n = this.engineTurns.get(agentId) ?? 0;
+    if (n <= 0) return false;
+    if (n > 1) this.engineTurns.set(agentId, n - 1); else this.engineTurns.delete(agentId);
+    return true;
+  }
+  private unmarkEngineTurn(agentId: string): void {
+    const n = this.engineTurns.get(agentId) ?? 0;
+    if (n <= 1) this.engineTurns.delete(agentId); else this.engineTurns.set(agentId, n - 1);
+  }
+
+  private async pauseHumanTurn(ticketId: string, agentId: string, attempt: number, startedAt: string | null, done: boolean): Promise<void> {
+    this.watchedTickets.delete(ticketId);
+    const report = done ? await harvestReport(this.requirePaseo(), agentId) : null;
+    const now = new Date().toISOString();
+    await this.patchTicket(ticketId, (target) => {
+      if (!["running", "launching"].includes(target.status)) return;
+      if (target.workerAgentId !== agentId || target.attempts !== attempt || (target.startedAt ?? null) !== startedAt) return;
+      target.status = "waiting"; target.updatedAt = now;
+      if (report) target.report = report;
+    });
   }
 
   onStateChange(listener: (revision: string) => void): () => void {
@@ -245,11 +290,44 @@ export class SuperagentEngine {
     return outcome;
   }
 
+  async workerCommands(input: { threadId: string; ticketId: string; agentId: string }): Promise<{ commands: ProviderCommand[]; error: string | null }> {
+    await this.assertCommandTarget(input.threadId, { ticketId: input.ticketId, agentId: input.agentId });
+    return bounded(() => this.requirePaseo().agents.ref(input.agentId).commands(), "Worker commands");
+  }
+
   private serializeIntake<T>(input: DispatchInput, receive: () => Promise<T>): Promise<T> {
     if (!input.origin) return receive();
     const next = this.intakeChain.then(receive);
     this.intakeChain = next.catch(() => {});
     return next;
+  }
+
+  private async assertCommandTarget(threadId: string | undefined, target: WorkerCommandTarget): Promise<Ticket> {
+    await this.store.ready;
+    const state = this.store.get();
+    const thread = threadId ? state.threads.find((th) => th.id === threadId) : undefined;
+    if (!thread) throw new Error("Worker command requires an open conversation");
+    if (thread.state === "closed") throw new Error("Conversation is closed; open it before sending a Worker command");
+    const ticket = state.tickets.find((k) => k.id === target.ticketId);
+    if (!ticket) throw new Error("Worker command target ticket not found");
+    if (ticket.workerAgentId !== target.agentId) throw new Error("Worker command target agent does not match its ticket");
+    if (!ticket.subscribed || ticket.retireRequested || !SUBSCRIBED_STATUSES.includes(ticket.status)) throw new Error("Worker command target is not available");
+    if (!subscribesTo(ticket, thread.id) || (Boolean(thread.imConversationKey) && !ticketInConversation(state, ticket, thread.id))) throw new Error("Worker command target is not subscribed to this conversation");
+    return ticket;
+  }
+
+  private async dispatchWorkerCommand(input: DispatchInput, receiptKey: string | null): Promise<Awaited<ReturnType<SuperagentEngine["dispatch"]>>> {
+    const target = input.workerCommand!;
+    await this.assertCommandTarget(input.threadId, target);
+    const text = input.task.trim().slice(0, this.settingsValues.triggerMaxChars);
+    const name = parseSlashCommandName(text);
+    if (!name) throw new Error("Worker command requires a slash command that is not an approval command");
+    const catalog = await bounded(() => this.requirePaseo().agents.ref(target.agentId).commands(), "Worker commands");
+    if (catalog.error) throw new Error(catalog.error);
+    if (!catalog.commands.some((c) => (c.name ?? "").replace(/^[/／]/, "") === name)) throw new Error(`Worker ${target.agentId} does not advertise /${name}`);
+    const outcome = await this.intake(input, { status: "pending" }, receiptKey);
+    if (!outcome) throw new Error("empty task");
+    return outcome;
   }
 
   private async dispatchIncoming(input: DispatchInput, filteredReason?: string) {
@@ -258,6 +336,7 @@ export class SuperagentEngine {
     const receipt = receiptKey ? this.store.get().imReceipts.find((r) => r.key === receiptKey) : undefined;
     if (receipt) return { threadId: receipt.threadId, triggerId: receipt.triggerId, directDelivered: false, note: "duplicate" };
     if (filteredReason !== undefined) return this.intake(input, { status: "filtered", note: truncate(filteredReason, 200) }, receiptKey);
+    if (input.workerCommand) return this.dispatchWorkerCommand(input, receiptKey);
     if (input.origin && !input.context && !input.imCardSubmission && input.replyTo?.length
       && !parseApprovalCommand(input.task) && !parseImAnswerCommand(input.task)) {
       const state = this.store.get(), chat = imConversationKey(input.origin);
@@ -316,11 +395,12 @@ export class SuperagentEngine {
       origin: input.origin ?? null, receivedAt: now, threadId: thread.id, quote: linked?.quote ?? null,
       imCardSubmission: admission.status !== "filtered" && input.origin && !input.context ? input.imCardSubmission : undefined,
       status: admission.status,
+      ...(input.workerCommand ? { workerCommand: input.workerCommand } : {}),
       ...(resend ? { resendOf: resend.id } : {}),
       note: admission.status === "pending" ? (queuedBeforeStart ? QUEUED_BEFORE_START : null) : (admission.note ?? null),
     });
 
-    const direct = input.context || admission.status === "filtered" ? [] : this.subscribedTickets(state, thread.id).filter((k) => k.workerAgentId);
+    const direct = input.context || admission.status === "filtered" || input.workerCommand ? [] : this.subscribedTickets(state, thread.id).filter((k) => k.workerAgentId);
     const update = input.origin ? this.store.durableUpdate.bind(this.store) : this.store.update.bind(this.store);
     await update((next) => {
       if (!next.threads.some((th) => th.id === thread!.id)) next.threads.push(thread!);
@@ -342,6 +422,22 @@ export class SuperagentEngine {
     if (admission.status === "filtered") return null;
     if (admission.status === "delivered") return { threadId: thread.id, triggerId: trigger.id, directDelivered: false, note: admission.note ?? null };
     if (queuedBeforeStart) return { threadId: thread.id, triggerId: trigger.id, directDelivered: false, note: "queued until the orchestrator engine starts" };
+    if (input.workerCommand) {
+      const target = input.workerCommand;
+      const out = await this.sendToWorker(target.ticketId, text, "steer");
+      if (out.ok) {
+        await this.store.update((next) => {
+          const tr = next.triggers.find((x) => x.id === trigger.id);
+          if (tr) { tr.status = "delivered"; tr.note = `direct → worker ${target.agentId}`; }
+        });
+        return { threadId: thread.id, triggerId: trigger.id, directDelivered: true, note: null };
+      }
+      await this.store.update((next) => {
+        const tr = next.triggers.find((x) => x.id === trigger.id);
+        if (tr) { tr.status = "failed"; tr.note = `direct delivery failed: ${truncate(out.error, 200)}`; }
+      });
+      throw new Error(out.error);
+    }
     if (direct.length && await this.deliverDirect(trigger, direct)) return { threadId: thread.id, triggerId: trigger.id, directDelivered: true, note: null };
     this.scheduleEval(thread.id);
     return { threadId: thread.id, triggerId: trigger.id, directDelivered: false, note: null };
@@ -638,9 +734,11 @@ export class SuperagentEngine {
     if (await this.syncWorkerPermissions(ticket.workerAgentId)) return { ok: false, error: `ticket ${ticketId} is awaiting input; use respond with its requestId, not steer` };
     check();
     if (this.retiringTickets.has(ticketId) || ticket.retireRequested || !["running", "waiting"].includes(ticket.status)) return { ok: false, error: `ticket ${ticketId} is no longer available` };
+    if (mode === "interrupt") this.engineInterrupts.add(ticketId);
+    this.markEngineTurn(ticket.workerAgentId);
     this.sendingWorkers.add(ticketId);
     try { await bounded(() => paseo.agents.ref(ticket.workerAgentId!).send(text, { activeTurnBehavior: mode }), "Worker message"); }
-    catch (error) { this.sendingWorkers.delete(ticketId); return { ok: false, error: error instanceof Error ? error.message : String(error) }; }
+    catch (error) { this.sendingWorkers.delete(ticketId); this.engineInterrupts.delete(ticketId); this.unmarkEngineTurn(ticket.workerAgentId); return { ok: false, error: error instanceof Error ? error.message : String(error) }; }
     try {
       await this.patchTicket(ticketId, (k) => { check(); if (k.status === "waiting") { k.status = "running"; k.startedAt = k.updatedAt = new Date().toISOString(); k.lastError = null; } });
     } finally { this.sendingWorkers.delete(ticketId); }
@@ -1057,6 +1155,7 @@ export class SuperagentEngine {
         attempt: (cur.attemptHistory ?? []).length + 1,
         sharedWorkspace: this.settingsValues.workerIsolation === "shared" ? await this.sharedWorkspaceFor(workingDir, custom && cur.profile ? cur.profile : workspaceTitles(DEFAULT_WORKSPACE_TITLE)) : null,
       });
+      this.markEngineTurn(launch.agentId);
       let accepted = false;
       await this.patchTicket(ticketId, (k, next) => {
         if (k.status !== "launching" || k.attempts !== attempt || k.startedAt !== now || next.threads.find((th) => th.id === k.threadId)?.state !== "active") return;
@@ -1103,6 +1202,8 @@ export class SuperagentEngine {
     const paseo = this.requirePaseo(), k = this.store.get().tickets.find((x) => x.id === ticketId);
     if (!k || (expectedAgentId && k.workerAgentId !== expectedAgentId) || !["running", "launching"].includes(k.status)) return;
     const { attempts: attempt, startedAt, workerAgentId } = k, done = failure === null;
+    this.engineInterrupts.delete(ticketId);
+    if (workerAgentId) this.engineTurns.delete(workerAgentId);
     if (workerAgentId && await this.syncWorkerPermissions(workerAgentId)) return;
     this.watchedTickets.delete(ticketId);
     const report = workerAgentId ? await harvestReport(paseo, workerAgentId) : null, now = new Date().toISOString();
@@ -1121,6 +1222,7 @@ export class SuperagentEngine {
     const target = this.store.get().tickets.find((x) => x.id === ticketId);
     if (!target) return;
     if (target.status === "running" && target.workerAgentId) {
+      this.markEngineTurn(target.workerAgentId);
       await paseo.agents.ref(target.workerAgentId).send(`Your previous run failed (${truncate(failure ?? "", 200)}). Continue the task from where it stopped.`).catch((e) => console.error("[superagent] worker continue prompt failed", e));
       this.watchTicket(ticketId);
     } else if (["waiting", "completed", "failed"].includes(target.status)) {
@@ -1357,7 +1459,7 @@ export class SuperagentEngine {
           if (ref?.agent.archivedAt) { acted++; await this.settleTicketRun(k.id, "worker agent was archived", agentId); }
           else if (status === "idle") { acted++; await this.settleTicketRun(k.id, null, agentId); }
           else if (status === "error") { acted++; await this.settleTicketRun(k.id, ref?.agent.lastError ?? "worker reported error", agentId); }
-          else if (status === "running" && timedOut) { acted++; await bounded(() => paseo.agents.ref(agentId).reload(), "Worker interrupt").catch((e) => console.error("[superagent] worker timeout reload failed", e)); await this.settleTicketRun(k.id, `exceeded ${this.settingsValues.workerTimeoutMin}min runtime`, agentId); }
+          else if (status === "running" && timedOut) { acted++; this.engineInterrupts.add(k.id); await bounded(() => paseo.agents.ref(agentId).reload(), "Worker interrupt").catch((e) => console.error("[superagent] worker timeout reload failed", e)); await this.settleTicketRun(k.id, `exceeded ${this.settingsValues.workerTimeoutMin}min runtime`, agentId); }
           else if (status === "running") this.watchTicket(k.id);
         } catch (e) { console.error("[superagent] watchdog refresh failed", agentId, e); }
       }

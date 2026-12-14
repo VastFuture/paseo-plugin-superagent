@@ -78,6 +78,10 @@ export const en = {
     },
     sidebar: { show: "Show sidebar", hide: "Hide sidebar", open: "Tasks, conversations and status", },
     composer: { placeholderReply: "Continue the conversation…", placeholderNew: "Describe a task for Superagent…", inputA11y: "Message to Superagent", send: "Send", },
+    commands: {
+      loading: "Loading Worker commands…", empty: "This Worker offers no commands here.", none: "No subscribed Worker is available to take commands.",
+      error: "Couldn't load Worker commands: {{error}}", retry: "Retry", target: "Worker: {{title}}", choose: "Pick a command to pin it to this Worker.",
+    },
     welcome: {
       title: "What should Superagent do?",
       body: "Router evaluates your message, then replies directly or dispatches a Worker. You can also delegate by typing /superagent in any agent session.",

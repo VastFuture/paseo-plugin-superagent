@@ -58,6 +58,10 @@ export const zhCN: Translation<typeof en> = {
     disabled: { loadingConversation: "正在读取对话", statusUnavailable: "状态不可用,请先重试", loadingConfig: "正在读取配置", needInference: "请先在 Superagent 设置中配置推理 API 和 Router 模型", },
     sidebar: { show: "显示侧栏", hide: "收起侧栏", open: "任务、对话与状态", },
     composer: { placeholderReply: "继续对话…", placeholderNew: "描述要交给 Superagent 的任务…", inputA11y: "发送给 Superagent 的消息", send: "发送", },
+    commands: {
+      loading: "正在读取 Worker 命令…", empty: "这个 Worker 在此没有可用的命令。", none: "没有可用的订阅 Worker 来接收命令。",
+      error: "无法读取 Worker 命令：{{error}}", retry: "重试", target: "Worker：{{title}}", choose: "选择一条命令以固定到该 Worker。",
+    },
     welcome: {
       title: "要交给 Superagent 做什么?", body: "Router 会评估你的消息,直接答复,或派发 Worker 执行。在任意 agent 会话里输入 /superagent 也能委派。", workerCannotStart: "Worker 无法启动", setWorkingDir: "先设置工作目录,即可派发任务",
       openSettings: "打开设置", recent: "继续最近的对话",
