@@ -78,6 +78,12 @@ export const zhCN: Translation<typeof en> = {
     },
   },
   sidebar: {
+    workbench: {
+      search: "搜索对话", searchHint: "标题、摘要或标签名称", all: "全部", active: "进行中", attention: "需要处理", closed: "已关闭",
+      noResults: "没有匹配的对话", clear: "清除搜索和筛选", title: "需要你处理", requests: "{{count}} 项待确认", failed: "{{count}} 个失败任务", deliveries: "{{count}} 条未送达回复",
+      running: "{{count}} 个任务运行中", pending: "{{count}} 条消息排队中", evaluating: "Router 评估中", ready: "可以继续发送消息", showTasks: "查看本对话任务", showThreads: "查找对话",
+      latest: "回到最新", newMessages: "{{count}} 条新消息", failedDraft: "消息未发送，原文已保留。", restore: "恢复到输入框", retry: "再试一次", discard: "移除已保存消息",
+    },
     tabs: { tasks: "任务", threads: "对话", status: "状态", },
     loading: "正在读取状态…",
     actionFailed: "操作失败",

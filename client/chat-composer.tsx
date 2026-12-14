@@ -11,6 +11,7 @@ import { useT } from "./i18n";
 
 const MAX_INPUT_HEIGHT = 200;
 const drafts = new Map<string, string>();
+const failedDrafts = new Map<string, string>();
 
 type WebKeyPressEvent = NativeSyntheticEvent<TextInputKeyPressEventData & {
   shiftKey?: boolean; metaKey?: boolean; ctrlKey?: boolean; isComposing?: boolean; keyCode?: number;
@@ -30,6 +31,11 @@ export function ChatComposer({ theme, layout, metrics, placeholder, hint, disabl
     return val;
   });
   const [busy, setBusy] = useState(false);
+  const [failedText, setFailedTextState] = useState<string | null>(() => failedDrafts.get(draftKey) ?? null);
+  const setFailedText = (value: string | null) => {
+    if (value) failedDrafts.set(draftKey, value); else failedDrafts.delete(draftKey);
+    setFailedTextState(value);
+  };
   const [focused, setFocused] = useState(false);
   const [contentHeight, setContentHeight] = useState(0);
   const web = layout.platform === "web";
@@ -42,7 +48,9 @@ export function ChatComposer({ theme, layout, metrics, placeholder, hint, disabl
     if (!value || busy || disabledReason) return;
     setBusy(true);
     setText("");
-    try { if (!(await onSubmit(value))) setText((cur) => cur || value); } finally { setBusy(false); }
+    try {
+      if (!(await onSubmit(value))) setFailedText(value);
+    } finally { setBusy(false); }
   };
 
   const onKeyPress = (event: WebKeyPressEvent) => {
@@ -90,6 +98,18 @@ export function ChatComposer({ theme, layout, metrics, placeholder, hint, disabl
           </Pressable>
         </View>
       </View>
+      {failedText ? <View style={{ width: "100%", maxWidth: metrics.maxWidth, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm, paddingTop: space.sm }}>
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <Text style={{ color: theme.colors.statusDanger, fontSize: TYPE.caption.size, lineHeight: TYPE.caption.lineHeight }}>{t("sidebar.workbench.failedDraft")}</Text>
+          <Text numberOfLines={2} style={{ color: theme.colors.foregroundMuted, fontSize: TYPE.caption.size, lineHeight: TYPE.caption.lineHeight }}>{failedText}</Text>
+        </View>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("sidebar.workbench.restore")} onPress={() => { if (!text.trim()) { setText(failedText); setFailedText(null); } }} hitSlop={6}>
+          <Text style={{ color: theme.colors.accent, fontSize: TYPE.caption.size, fontWeight: "600" }}>{t("sidebar.workbench.restore")}</Text>
+        </Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("sidebar.workbench.discard")} onPress={() => setFailedText(null)} hitSlop={6}>
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: TYPE.caption.size }}>{t("sidebar.workbench.discard")}</Text>
+        </Pressable>
+      </View> : null}
     </View>
   );
 }

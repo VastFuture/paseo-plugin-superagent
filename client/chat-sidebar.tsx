@@ -2,7 +2,8 @@ import { useCallback, useState, type ReactNode } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRpc, useSettings, type PluginScreenProps } from "@getpaseo/plugin/client";
-import { Icon, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, TextInput, useToast } from "@getpaseo/plugin/client/ui";
+import { attentionItems, filterThreads, type ThreadFilter } from "../shared/chat-view";
 import { SUBSCRIBED_STATUSES, TERMINAL_TICKET_STATUSES, type InferenceTrace, type SuperagentSnapshot, type Ticket } from "../shared/model";
 import { agentStatus, currentTickets, directTickets, elapsedTime, followsOf, subscribesTo, ticketPriority } from "../shared/execution";
 import {
@@ -41,6 +42,7 @@ export interface ChatSidebarProps {
   snapshot: SuperagentSnapshot | undefined;
   routerDecisions?: SuperagentSnapshot["decisions"];
   threadId: string | null;
+  titles?: Readonly<Record<string, string>>;
   onSelectThread(threadId: string | null): void;
   onThreadClosed(threadId: string): void;
   theme: Theme;
@@ -145,6 +147,7 @@ function TasksTab({ snapshot, routerDecisions = snapshot.decisions, threadId, on
 
   return (
     <>
+      <AttentionSummary snapshot={snapshot} theme={theme} onSelectThread={onSelectThread} />
       <SidebarCard theme={theme}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
           <View style={{ width: 16, alignItems: "center" }}>
@@ -254,17 +257,44 @@ function TicketItem({ ticket, observation, direct, viewThreadId = null, threadTi
   );
 }
 
-function ThreadsTab({ snapshot, threadId, onSelectThread, onThreadClosed, theme }: ChatSidebarProps & { snapshot: SuperagentSnapshot }) {
+function AttentionSummary({ snapshot, theme, onSelectThread }: Pick<ChatSidebarProps, "theme" | "onSelectThread"> & { snapshot: SuperagentSnapshot }) {
   const t = useT();
-  const open = snapshot.threads.filter((th) => th.state !== "closed");
-  const closed = snapshot.threads.filter((th) => th.state === "closed");
-  const [showClosed, setShowClosed] = useState(() => closed.some((th) => th.id === threadId));
+  const items = attentionItems(snapshot);
+  if (!items.length) return null;
+  return <View style={{ gap: space.sm }}>
+    <GroupLabel theme={theme}>{t("sidebar.workbench.title")}</GroupLabel>
+    {items.map((item) => <Button key={item.threadId} theme={theme} variant="outline" size="xs" icon="CircleAlert"
+      label={`${snapshot.threads.find((th) => th.id === item.threadId)!.title} · ${[
+        item.requests ? t("sidebar.workbench.requests", { count: item.requests }) : null,
+        item.failed ? t("sidebar.workbench.failed", { count: item.failed }) : null,
+        item.deliveries ? t("sidebar.workbench.deliveries", { count: item.deliveries }) : null,
+      ].filter(Boolean).join(" · ")}`} onPress={() => onSelectThread(item.threadId)} />)}
+  </View>;
+}
+
+function ThreadsTab({ snapshot, threadId, titles, onSelectThread, onThreadClosed, theme }: ChatSidebarProps & { snapshot: SuperagentSnapshot }) {
+  const t = useT();
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<ThreadFilter>("all");
+  const matches = filterThreads(snapshot, query, filter, titles);
+  const open = matches.filter((th) => th.state !== "closed");
+  const closed = matches.filter((th) => th.state === "closed");
+  const [showClosed, setShowClosed] = useState(() => snapshot.threads.some((th) => th.state === "closed" && th.id === threadId));
   const closeThread = useCloseThread(onThreadClosed);
-  const row = (th: Thread) => <ThreadRow key={th.id} thread={th} tickets={snapshot.tickets} selected={th.id === threadId} theme={theme}
+  const row = (th: Thread) => <ThreadRow key={th.id} thread={{ ...th, title: titles?.[th.id] ?? th.title }} tickets={snapshot.tickets} selected={th.id === threadId} theme={theme}
     onPress={() => onSelectThread(th.id)} onClose={th.state === "closed" ? undefined : () => closeThread(th.id)} />;
   return (
     <>
       <Button theme={theme} variant="secondary" icon="SquarePen" label={t("sidebar.threads.new")} onPress={() => onSelectThread(null)} />
+      <View style={{ gap: space.sm }}>
+        <TextInput accessibilityLabel={t("sidebar.workbench.search")} placeholder={t("sidebar.workbench.searchHint")} value={query} onChangeText={setQuery} />
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }}>
+          {(["all", "active", "attention", "closed"] as const).map((value) => <Button key={value} theme={theme} size="xs" variant={filter === value ? "secondary" : "ghost"}
+            label={t(`sidebar.workbench.${value}`)} onPress={() => setFilter(value)} />)}
+        </View>
+        {query || filter !== "all" ? <TextButton theme={theme} label={t("sidebar.workbench.clear")} onPress={() => { setQuery(""); setFilter("all"); }} /> : null}
+        {!matches.length ? <Text accessibilityLiveRegion="polite" style={{ color: theme.colors.foregroundMuted }}>{t("sidebar.workbench.noResults")}</Text> : null}
+      </View>
       <View style={{ gap: space.xs }}>
         <GroupLabel theme={theme}>{t("sidebar.threads.open", { count: open.length })}</GroupLabel>
         {open.length ? open.map(row) : <Text style={{ color: theme.colors.foregroundMuted, fontSize: TYPE.label.size, lineHeight: TYPE.label.lineHeight }}>{t("sidebar.threads.none")}</Text>}
@@ -274,7 +304,7 @@ function ThreadsTab({ snapshot, threadId, onSelectThread, onThreadClosed, theme 
           <GroupLabel theme={theme} trailing={<TextButton theme={theme} label={showClosed ? t("sidebar.threads.collapse") : t("sidebar.threads.expand")} onPress={() => setShowClosed((v) => !v)} />}>
             {t("sidebar.threads.closed", { count: closed.length })}
           </GroupLabel>
-          {showClosed ? closed.map(row) : null}
+          {showClosed || filter !== "all" || query.trim() ? closed.map(row) : null}
         </View>
       ) : null}
     </>

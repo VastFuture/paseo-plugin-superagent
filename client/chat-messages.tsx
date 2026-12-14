@@ -49,14 +49,21 @@ export function ChatMessages({ hostId, threadId, entries, tickets, pendingText, 
   const t = useT();
   const scrollRef = useRef<NativeScrollView>(null);
   const following = useRef(true);
+  const knownEntries = useRef(new Set(entries.map((entry) => entry.id)));
+  const [unseen, setUnseen] = useState(0);
   const lastOffset = useRef(0);
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
-    if (contentSize.height - contentOffset.y - layoutMeasurement.height < 120) following.current = true;
+    if (contentSize.height - contentOffset.y - layoutMeasurement.height < 120) { following.current = true; setUnseen(0); }
     else if (contentOffset.y < lastOffset.current - 4) following.current = false;
     lastOffset.current = contentOffset.y;
   };
-  useEffect(() => { if (pendingText) { following.current = true; scrollRef.current?.scrollToEnd({ animated: true }); } }, [pendingText]);
+  useEffect(() => { if (pendingText) { following.current = true; setUnseen(0); scrollRef.current?.scrollToEnd({ animated: true }); } }, [pendingText]);
+  useEffect(() => {
+    const fresh = entries.filter((entry) => !knownEntries.current.has(entry.id));
+    if (!following.current && fresh.length) setUnseen((count) => count + fresh.length);
+    for (const entry of entries) knownEntries.current.add(entry.id);
+  }, [entries]);
 
   const [preview, setPreview] = useState<FileTarget | null>(null);
   const fileLinks = useMemo(() => {
@@ -123,6 +130,10 @@ export function ChatMessages({ hostId, threadId, entries, tickets, pendingText, 
           </View>
         </ScrollView>
       ) : null}
+      {unseen ? <Pressable accessibilityRole="button" accessibilityLabel={t("sidebar.workbench.newMessages", { count: unseen })} onPress={() => { following.current = true; setUnseen(0); scrollRef.current?.scrollToEnd({ animated: true }); }}
+        style={{ alignSelf: "center", marginTop: -space.md, marginBottom: space.sm, paddingHorizontal: space.md, paddingVertical: space.sm, borderRadius: radius.chip, backgroundColor: theme.colors.accent }}>
+        <Text style={{ color: theme.colors.accentForeground, fontSize: TYPE.caption.size, fontWeight: "600" }}>{t("sidebar.workbench.newMessages", { count: unseen })}</Text>
+      </Pressable> : null}
       <FilePreviewModal target={preview} hostId={hostId} theme={theme} onClose={() => setPreview(null)} />
     </>
   );

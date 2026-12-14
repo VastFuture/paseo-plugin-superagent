@@ -106,6 +106,12 @@ export const en = {
     },
   },
   sidebar: {
+    workbench: {
+      search: "Search conversations", searchHint: "Title, summary or tab name", all: "All", active: "Working", attention: "Needs attention", closed: "Closed",
+      noResults: "No matching conversations", clear: "Clear search and filters", title: "Needs your attention", requests: "{{count}} decisions", failed: "{{count}} failed tasks", deliveries: "{{count}} undelivered replies",
+      running: "{{count}} running", pending: "{{count}} queued", evaluating: "Router evaluating", ready: "Ready for your next message", showTasks: "Show conversation tasks", showThreads: "Find a conversation",
+      latest: "Back to latest", newMessages: "{{count}} new messages", failedDraft: "Your message wasn't sent. It is preserved below.", restore: "Restore to composer", retry: "Try again", discard: "Dismiss saved message",
+    },
     tabs: { tasks: "Tasks", threads: "Conversations", status: "Status", },
     loading: "Loading status…",
     actionFailed: "Action failed",

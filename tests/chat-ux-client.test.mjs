@@ -11,7 +11,7 @@ const theme = { colors: { surface0: "#ffffff", surface1: "#fafafa", surface2: "#
 const plain = (v) => JSON.parse(JSON.stringify(v));
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
 
-async function harness(entry, { save = async () => ({ ok: true }), rpc = save, query = {}, toast = {}, timers = false } = {}) {
+async function harness(entry, { save = async () => ({ ok: true }), rpc = save, query = {}, toast = {}, timers = false, snapshot } = {}) {
   const result = await build({
     entryPoints: [fileURLToPath(new URL(entry, import.meta.url))], bundle: true, format: "cjs", platform: "neutral", target: "es2020", jsx: "automatic",
     external: ["react", "react/jsx-runtime", "react-native", "@getpaseo/*", "@tanstack/react-query", "zod"], write: false,
@@ -33,8 +33,8 @@ async function harness(entry, { save = async () => ({ ok: true }), rpc = save, q
     "@getpaseo/plugin": plugin,
     "@getpaseo/plugin/client": { defineTranslations, useTranslation: () => ({ locale: "en", t: (key) => key }),
       useRpc: (contract) => { if (!rpcs.has(contract)) rpcs.set(contract, (input) => rpc(input, contract)); return rpcs.get(contract); }, useActionScope() {}, useActionHandler() {}, useSubscription: () => ({ status: "live" }), usePaseo: () => ({}), useSettings: () => ({ status: "loading" }) },
-    "@getpaseo/plugin/client/ui": { Icon: "Icon", ScrollView: "ScrollView", Modal: { Content: "Modal.Content" }, TextInput: "TextInput", useToast: () => ({ error() {}, show() {}, ...toast }) },
-    "@tanstack/react-query": { useQuery: () => ({ data: undefined }), useQueryClient: () => ({ invalidateQueries() {}, ...query }) }, zod,
+    "@getpaseo/plugin/client/ui": { Icon: "Icon", ScrollView: "ScrollView", Loading: "Loading", AgentChat: "AgentChat", Markdown: "Markdown", Modal: { Content: "Modal.Content" }, TextInput: "TextInput", useToast: () => ({ error() {}, show() {}, ...toast }) },
+    "@tanstack/react-query": { useQuery: () => ({ data: snapshot }), useQueries: () => [], useQueryClient: () => ({ invalidateQueries() {}, ...query }) }, zod,
   };
   const sandbox = { module: { exports: {} }, require: (name) => { assert.ok(name in modules, name); return modules[name]; }, console,
     setTimeout: timers ? (fn) => { const id = ++nextTimer; scheduled.set(id, fn); return id; } : setTimeout,
@@ -51,6 +51,101 @@ function nodes(tree, predicate) {
   return [...(predicate(tree) ? [tree] : []), ...nodes(tree.props?.children, predicate)];
 }
 const button = (tree, label) => nodes(tree, (n) => n.props?.label === label || n.props?.accessibilityLabel === label)[0];
+
+test("resend shows a pending copy until the RPC settles and reports failure without deleting history", async () => {
+  let response = deferred();
+  const errors = [];
+  const snapshot = { threads: [{ id: "a", title: "Task", state: "active", pendingTriggers: 0 }], tickets: [], decisions: [],
+    triggers: [{ id: "old", threadId: "a", kind: "manual", sender: "user", text: "Original", status: "failed", receivedAt: "2026-12-13" }],
+    engine: {}, chatTabs: { open: ["a"], last: "a", titles: {} } };
+  const h = await harness("../client/chat-screen.tsx", { timers: true, snapshot, rpc: () => response.promise, toast: { error: (e) => errors.push(e) } });
+  const render = () => h.render(() => h.exports.ChatScreen({ theme, host: { id: "resend-test" }, layout: { platform: "web", compact: false }, params: { threadId: "a" }, openSettings() {} }));
+  const messages = () => nodes(render(), (n) => n.type?.name === "ChatMessages")[0];
+  const sending = messages().props.onResend("old", "Original");
+  assert.equal(messages().props.pendingText, "Original");
+  response.resolve({ threadId: "a", triggerId: "new" });
+  await sending;
+  assert.equal(messages().props.pendingText, null);
+  response = deferred();
+  const failed = messages().props.onResend("old", "Original");
+  response.reject(new Error("offline"));
+  await failed;
+  assert.equal(messages().props.entries[0].id, "old");
+  assert.equal(errors.length, 1);
+});
+
+test("resend completion does not clear a concurrent normal send", async () => {
+  const resendResponse = deferred(), sendResponse = deferred();
+  let calls = 0;
+  const snapshot = { threads: [{ id: "a", title: "Task", state: "active", pendingTriggers: 0 }], tickets: [], decisions: [],
+    triggers: [{ id: "old", threadId: "a", kind: "manual", sender: "user", text: "Original", status: "failed", receivedAt: "2026-12-13" }],
+    engine: {}, chatTabs: { open: ["a"], last: "a", titles: {} } };
+  const h = await harness("../client/chat-screen.tsx", { snapshot, rpc: () => ++calls === 1 ? resendResponse.promise : sendResponse.promise });
+  const render = () => h.render(() => h.exports.ChatScreen({ theme, host: { id: "concurrent-test" }, layout: { platform: "web", compact: false }, params: { threadId: "a" }, openSettings() {} }));
+  const tree = () => render();
+  const messages = () => nodes(tree(), (n) => n.type?.name === "ChatMessages")[0];
+  const composer = () => nodes(tree(), (n) => n.type?.name === "ChatComposer")[0];
+  const resend = messages().props.onResend("old", "Original");
+  const send = composer().props.onSubmit("New instruction");
+  resendResponse.resolve({ ok: true });
+  await resend;
+  assert.equal(messages().props.pendingText, "New instruction");
+  sendResponse.resolve({ threadId: "a", triggerId: "new" });
+  await send;
+});
+
+test("progress exposes pending decisions and opens a running Worker", async () => {
+  const h = await harness("../client/chat-progress.tsx");
+  let opened;
+  const snapshot = { threads: [{ id: "a", title: "Task", state: "active", pendingTriggers: 2 }],
+    tickets: [{ id: "k", threadId: "a", title: "Worker task", status: "running", workerAgentId: "worker", pendingRequests: [{ id: "p", kind: "tool" }] }],
+    imDeliveries: [], engine: {} };
+  const tree = h.render(() => h.exports.ChatProgress({ snapshot, threadId: "a", theme, onTasks() {}, onInspectWorker: (id) => { opened = id; } }));
+  assert.ok(nodes(tree, (n) => n.props?.children === "2 queued").length);
+  assert.ok(nodes(tree, (n) => n.props?.children === "1 decisions").length);
+  button(tree, "1 running").props.onPress();
+  assert.equal(opened, "worker");
+  assert.equal(h.render(() => h.exports.ChatProgress({ snapshot, threadId: "missing", theme, onTasks() {} })), null);
+});
+
+test("reading history does not autoscroll and new records expose a jump-to-latest control", async () => {
+  const h = await harness("../client/chat-messages.tsx");
+  let entries = [{ kind: "reply", id: "one", at: "", text: "First" }];
+  const render = () => h.render(() => h.exports.ChatMessages({ hostId: "scroll", threadId: "a", entries, tickets: [], pendingText: null, working: null, truncated: false, theme, metrics: { compact: false } }));
+  const scroll = nodes(render(), (n) => n.type === "ScrollView")[0];
+  let jumps = 0;
+  scroll.props.ref.current = { scrollToEnd() { jumps++; } };
+  scroll.props.onScroll({ nativeEvent: { contentOffset: { y: 1000 }, contentSize: { height: 1500 }, layoutMeasurement: { height: 500 } } });
+  scroll.props.onScroll({ nativeEvent: { contentOffset: { y: 800 }, contentSize: { height: 1500 }, layoutMeasurement: { height: 500 } } });
+  const beforeNewEntry = jumps;
+  entries = [...entries, { kind: "reply", id: "two", at: "", text: "Second" }];
+  render();
+  scroll.props.onContentSizeChange();
+  assert.equal(jumps, beforeNewEntry);
+  button(render(), "1 new messages").props.onPress();
+  assert.equal(jumps, 1);
+  assert.equal(button(render(), "1 new messages"), undefined);
+});
+
+test("a failed send preserves both the original message and text typed during the request", async () => {
+  const response = deferred();
+  const h = await harness("../client/chat-composer.tsx");
+  const sent = [];
+  const render = () => h.render(() => h.exports.ChatComposer({ theme, layout: { platform: "web", compact: false }, metrics: { bubble: { size: 15, lineHeight: 22 } }, hint: { icon: "Route", label: "Router" }, draftKey: "failure", disabledReason: null, onSubmit: (text) => { sent.push(text); return response.promise; } }));
+  const input = () => nodes(render(), (n) => n.type === "TextInput")[0];
+  input().props.onChangeText("Original instruction");
+  button(render(), "Send").props.onPress();
+  input().props.onChangeText("Next instruction");
+  response.resolve(false);
+  await new Promise(setImmediate);
+  assert.equal(input().props.value, "Next instruction");
+  assert.ok(nodes(render(), (n) => n.props?.children === "Your message wasn't sent. It is preserved below.").length);
+  assert.ok(nodes(render(), (n) => n.props?.children === "Original instruction").length);
+  assert.deepEqual(sent, ["Original instruction"]);
+  button(render(), "Restore to composer").props.onPress();
+  assert.equal(input().props.value, "Next instruction");
+  assert.ok(nodes(render(), (n) => n.props?.children === "Original instruction").length);
+});
 
 test("tab rename publishes only after durable success and preserves the old title on failure", async () => {
   let response = deferred();

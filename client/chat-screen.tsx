@@ -14,6 +14,7 @@ import { ChatComposer, type ComposerHint } from "./chat-composer";
 import { ChatTabBar } from "./chat-tab-bar";
 import { useChatTabs } from "./chat-tabs-store";
 import { ChatMessages, useChatMetrics, type WorkingState } from "./chat-messages";
+import { ChatProgress } from "./chat-progress";
 import { SIDEBAR_WIDTH, SidebarContent, SidebarTabs, type SidebarTab } from "./chat-sidebar";
 import { STATE_QUERY_KEY, useSuperagentState } from "./query";
 import { Button, cardSurface, chatTokens, HAIRLINE, Notice, radius, space, StatusBadge, WEB_TRANSITION, type Theme } from "./ui";
@@ -43,7 +44,8 @@ export function ChatScreen(props: ChatScreenProps) {
   const [width, setWidth] = useState(0);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sheetOpen, setSheetOpen] = useState(Boolean(requestedPanel) && layout.compact);
-  const [pending, setPending] = useState<{ text: string; threadId: string | null; triggerId: string | null } | null>(null);
+  const [pending, setPending] = useState<Array<{ id: number; text: string; threadId: string | null; triggerId: string | null }>>([]);
+  const pendingId = useRef(0);
   const [inspectWorker, setInspectWorker] = useState<{ agentId: string; title: string } | null>(null);
   const [renameTarget, setRenameTarget] = useState<string | null>(null);
   const [renameText, setRenameText] = useState("");
@@ -80,8 +82,11 @@ export function ChatScreen(props: ChatScreenProps) {
     .filter((k) => k.threadId === threadId || (threadId !== null && followsOf(k).includes(threadId))), [detailData, snapshot, threadId]);
   const entries = useMemo(() => (detailData ? buildChatEntries(detailData.triggers, detailData.decisions, detailData.tickets, t) : []), [detailData, t]);
   const truncated = Boolean(detailData && (detailData.triggers.length >= RECORD_LIMIT || detailData.decisions.length >= RECORD_LIMIT));
-  const pendingText = pending && pending.threadId === threadId && !entries.some((e) => e.id === pending.triggerId) ? pending.text : null;
-  useEffect(() => { if (pending?.triggerId && entries.some((e) => e.id === pending.triggerId)) setPending(null); }, [entries, pending]);
+  const visiblePending = pending.filter((item) => item.threadId === threadId && (!item.triggerId || !entries.some((e) => e.id === item.triggerId)));
+  const pendingText = visiblePending.length ? visiblePending[visiblePending.length - 1].text : null;
+  useEffect(() => {
+    setPending((current) => current.filter((item) => item.threadId !== threadId || !item.triggerId || !entries.some((e) => e.id === item.triggerId)));
+  }, [entries, threadId]);
 
   const working = useMemo((): WorkingState | null => {
     const engine = (detailData ?? snapshot)?.engine;
@@ -98,10 +103,11 @@ export function ChatScreen(props: ChatScreenProps) {
   const dispatch = useRpc(superagentDispatchRpc), resend = useRpc(superagentResendTriggerRpc), queryClient = useQueryClient(), toast = useToast();
   const submit = async (text: string): Promise<boolean> => {
     const target = threadId;
-    setPending({ text, threadId: target, triggerId: null });
+    const id = ++pendingId.current;
+    setPending((current) => [...current, { id, text, threadId: target, triggerId: null }]);
     try {
       const res = await dispatch({ task: text, ...(target ? { threadId: target } : {}) });
-      setPending({ text, threadId: res.threadId, triggerId: res.triggerId });
+      setPending((current) => current.map((item) => item.id === id ? { ...item, threadId: res.threadId, triggerId: res.triggerId } : item));
       if (!target) {
         updateTabs((cur) => openChatTab(cur, res.threadId, false));
         setSelected((cur) => (cur === null ? res.threadId : cur));
@@ -109,16 +115,23 @@ export function ChatScreen(props: ChatScreenProps) {
       void queryClient.invalidateQueries({ queryKey: STATE_QUERY_KEY });
       return true;
     } catch (error) {
-      setPending(null);
+      setPending((current) => current.filter((item) => item.id !== id));
       toast.error(t("chat.sendFailed", { error: error instanceof Error ? error.message : String(error) }));
       return false;
     }
   };
   const resendMessage = async (id: string, text: string) => {
     if (!threadId) return;
-    setPending({ text, threadId, triggerId: id });
-    try { await resend({ threadId, triggerId: id }); void queryClient.invalidateQueries({ queryKey: STATE_QUERY_KEY }); }
-    catch (error) { setPending(null); toast.error(t("chat.messages.resendFailed", { error: error instanceof Error ? error.message : String(error) })); }
+    const pendingIdForResend = ++pendingId.current;
+    setPending((current) => [...current, { id: pendingIdForResend, text, threadId, triggerId: null }]);
+    try {
+      await resend({ threadId, triggerId: id });
+      setPending((current) => current.filter((item) => item.id !== pendingIdForResend));
+      void queryClient.invalidateQueries({ queryKey: STATE_QUERY_KEY });
+    } catch (error) {
+      setPending((current) => current.filter((item) => item.id !== pendingIdForResend));
+      toast.error(t("chat.messages.resendFailed", { error: error instanceof Error ? error.message : String(error) }));
+    }
   };
 
   const selectThread = (id: string | null) => { setSelected(id); setSheetOpen(false); };
@@ -141,7 +154,7 @@ export function ChatScreen(props: ChatScreenProps) {
 
   const activeQuery = threadId ? detail : list;
   const openWorkerModal = (agentId: string, title: string) => setInspectWorker({ agentId, title });
-  const sidebarProps = { tab, onTab: setTab, snapshot, routerDecisions: detailData?.decisions, threadId, onSelectThread: selectThread, onThreadClosed: closeTab, theme, hostId: host.id, navigation, openSettings, onInspectWorker: openWorkerModal };
+  const sidebarProps = { tab, onTab: setTab, snapshot, titles: tabs?.titles, routerDecisions: detailData?.decisions, threadId, onSelectThread: selectThread, onThreadClosed: closeTab, theme, hostId: host.id, navigation, openSettings, onInspectWorker: openWorkerModal };
 
   return (
     <View ref={rootRef} style={{ flex: 1, flexDirection: "row", backgroundColor: theme.colors.surface0 }} onLayout={(e) => { setWidth(e.nativeEvent.layout.width); measureOffset(); }}>
@@ -152,6 +165,7 @@ export function ChatScreen(props: ChatScreenProps) {
             trailing={docked ? (sidebarOpen ? null : <Button theme={theme} variant="ghost" size="xs" icon="PanelRightOpen" accessibilityLabel={t("chat.sidebar.show")} onPress={() => setSidebarOpen(true)} />)
               : <Button theme={theme} variant="ghost" size="xs" icon="PanelRight" accessibilityLabel={t("chat.sidebar.open")} onPress={() => setSheetOpen(true)} />} />
         )}
+        <ChatProgress snapshot={detailData ?? snapshot} threadId={threadId} theme={theme} onTasks={() => { setTab("tasks"); if (!docked) setSheetOpen(true); }} onInspectWorker={openWorkerModal} />
         {activeQuery.isError ? (
           <View style={{ paddingHorizontal: space.lg, paddingTop: space.md, alignItems: "center" }}>
             <View style={{ width: "100%", maxWidth: metrics.maxWidth }}>
