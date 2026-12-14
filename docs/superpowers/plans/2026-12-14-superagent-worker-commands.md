@@ -35,23 +35,25 @@ Not doing: attachments, standalone Agent picker, new dependencies/config/databas
 - [ ] Verify Superagent route in isolated browser: wide/narrow, loading/empty/provider error, keyboard selection, exact target dispatch and failed draft. Use existing browser runner and source components; mock results prove UI only.
 - [x] Run full tests and typecheck. Package dry-run, independent review, isolated browser pass, and usage-doc update remain open.
 
-## Stage 0: manual stop no longer reports failure
+## Manual stop and host-driven turns
 
-Scope approved separately after the commands slice: a host-initiated turn cancel must pause the Worker, not fail it.
+Approved scope: a host-initiated cancel or a host-typed turn must pause the Worker, not fail it or become a task result.
 
-- `server/engine.ts` `onWorkerTurnAfter`: `canceled` now pauses the ticket to `waiting` (stays subscribed), unless an engine interrupt (watchdog/reload) caused it, in which case it re-watches the continuing turn.
-- `server/engine.ts` `pauseCanceledTicket`: guarded pause by agent/attempt/startedAt; no retry, no `Worker failed` report, no Router eval.
-- `engineInterrupts` marks engine-initiated `sendToWorker(interrupt)` and timeout `reload`, so those aborted turns keep running instead of pausing.
-- Tests: host cancel pauses + next message steers the same Worker; engine interrupt keeps the Worker running.
-
-Deferred to a later stage: distinguishing host-typed turns from engine turns (a manual steer currently still settles as if the Worker finished), and a "human takeover" state that keeps follow-ups on the same Worker. These change Router ownership semantics and need their own design.
+- `server/engine.ts` `onWorkerTurnAfter`: consumes an engine-turn marker. `canceled` pauses the ticket to `waiting` (stays subscribed) unless an engine interrupt (watchdog/reload) caused it; a turn with no engine marker is host-driven and pauses without retry or Router report.
+- `pauseHumanTurn`: guarded pause by agent/attempt/startedAt (harvests a completed report for the ticket card); no retry, no `Worker failed` report, no Router eval.
+- `engineTurns` is marked by every engine send (`sendToWorker`, launch, retry continue); `engineInterrupts` marks watchdog interrupt and timeout reload so those aborted turns keep running.
+- Consequence: follow-up messages keep steering the same Worker instead of Router dispatching a new one.
+- Tests: host cancel pauses; host completed/failed turn pauses and stays addressable; engine interrupt keeps running; engine completed turn still reports to Router.
 
 ## Verification
 
-Commands + Stage 0, verified on branch `fix/superagent-reliability`, worktree unchanged HEAD `052f1a3`, uncommitted.
+Delivered on branch `fix/superagent-reliability`, commit `5911f31`, pushed.
 
-- `node --import ./tests/register-typescript.mjs --test tests/lifecycle.test.mjs` → 187 pass / 0 fail (includes 7 command + 2 host-cancel tests).
-- `node --import ./tests/register-typescript.mjs --test tests/chat-ux-client.test.mjs` → 16 pass / 0 fail.
-- `npm test` → 459 pass / 0 fail.
+- `npm test` → 462 pass / 0 fail.
+- `node --import ./tests/register-typescript.mjs --test tests/lifecycle.test.mjs` → 190 pass (7 command + 4 host-turn tests included).
+- `node --import ./tests/register-typescript.mjs --test tests/chat-ux-client.test.mjs` → 16 pass.
 - `npm run typecheck` → clean.
-- Not run: isolated browser verification, package dry-run, independent review, desktop/provider native interpretation. Do not claim those. Real Provider slash interpretation and real host stop behavior remain user acceptance scope.
+- Isolated browser (`_sandbox/superagent-commands`): `/` shows the live catalog; picking `review` inserts `/review `; dispatch carried `{ task: "/review src/app.ts", workerCommand: { ticketId: "ticket-cmd", agentId: "worker-cmd" } }`; wide/narrow screenshots; no console/page errors.
+- `npm pack --dry-run` → 114 files, 3.2 MB unpacked, `client/worker-commands.tsx` included.
+- Installed into Paseo desktop: daemon `0.21.1` (satisfies `>=0.20.3`), plugin `superagent` reloaded from this worktree, `running`/`enabled`, `Plugin ready` + `engine primed`, no post-reload errors.
+- Not claimed: real Provider slash interpretation and real host stop behavior; those remain user acceptance scope.
