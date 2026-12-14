@@ -4,13 +4,14 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useActionHandler, useActionScope, useRpc, type PluginScreenProps } from "@getpaseo/plugin/client";
 import { AgentChat, Icon, Loading, Modal, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import type { SuperagentSnapshot } from "../shared/model";
+import { SUBSCRIBED_STATUSES } from "../shared/model";
 import { buildChatEntries } from "../shared/chat";
 import { closeChatTab, entryChatTab, openChatTab } from "../shared/chat-tabs";
 import { directTickets, followsOf } from "../shared/execution";
 import type { WorkerCommandTarget } from "../shared/model";
 import { TYPE } from "../shared/design";
-import { markdownPreview, relativeTime, threadStatus } from "../shared/labels";
-import { superagentDispatchRpc, superagentResendTriggerRpc } from "../shared/rpc";
+import { markdownPreview, relativeTime, threadStatus, ticketStatusLabel, ticketStatusTone } from "../shared/labels";
+import { superagentDispatchRpc, superagentResendTriggerRpc, superagentUnsubscribeRpc } from "../shared/rpc";
 import { ChatComposer, type ComposerHint } from "./chat-composer";
 import { ChatTabBar } from "./chat-tab-bar";
 import { useChatTabs } from "./chat-tabs-store";
@@ -78,6 +79,9 @@ export function ChatScreen(props: ChatScreenProps) {
   const thread = detailData?.threads.find((th) => th.id === threadId) ?? snapshot?.threads.find((th) => th.id === threadId);
   const tickets = useMemo(() => (detailData?.tickets ?? snapshot?.tickets ?? [])
     .filter((k) => k.threadId === threadId || (threadId !== null && followsOf(k).includes(threadId))), [detailData, snapshot, threadId]);
+  const inspectTicket = inspectWorker
+    ? [...(detailData?.tickets ?? []), ...(snapshot?.tickets ?? [])].find((k) => k.workerAgentId === inspectWorker.agentId)
+    : undefined;
   const entries = useMemo(() => (detailData ? buildChatEntries(detailData.triggers, detailData.decisions, detailData.tickets, t) : []), [detailData, t]);
   const truncated = Boolean(detailData && (detailData.triggers.length >= RECORD_LIMIT || detailData.decisions.length >= RECORD_LIMIT));
   const visiblePending = pending.filter((item) => item.threadId === threadId && (!item.triggerId || !entries.some((e) => e.id === item.triggerId)));
@@ -98,7 +102,7 @@ export function ChatScreen(props: ChatScreenProps) {
     return { label: active.length === 1 ? t("chat.working.workerRunning", { title: active[0].title }) : t("chat.working.workersRunning", { count: active.length }), since: started };
   }, [detailData, snapshot, thread, tickets, t]);
 
-  const dispatch = useRpc(superagentDispatchRpc), resend = useRpc(superagentResendTriggerRpc), queryClient = useQueryClient(), toast = useToast();
+  const dispatch = useRpc(superagentDispatchRpc), resend = useRpc(superagentResendTriggerRpc), unsubscribe = useRpc(superagentUnsubscribeRpc), queryClient = useQueryClient(), toast = useToast();
   const submit = async (text: string, workerCommand?: WorkerCommandTarget): Promise<boolean> => {
     const target = threadId;
     const id = ++pendingId.current;
@@ -211,12 +215,26 @@ export function ChatScreen(props: ChatScreenProps) {
         <Modal.Content scrollable={false} contentContainerStyle={{ padding: 0, gap: 0 }}>
           {inspectWorker ? (
             <View style={{ flex: 1, minHeight: 0 }}>
-              {navigation ? (
-                <View style={{ flexDirection: "row", justifyContent: "flex-end", paddingHorizontal: space.md, paddingVertical: space.xs, borderBottomWidth: HAIRLINE, borderBottomColor: theme.colors.border }}>
+              <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space.sm, paddingHorizontal: space.md, paddingVertical: space.xs, borderBottomWidth: HAIRLINE, borderBottomColor: theme.colors.border }}>
+                {inspectTicket ? <StatusBadge theme={theme} label={ticketStatusLabel(inspectTicket.status, t)} tone={ticketStatusTone(inspectTicket.status)} /> : null}
+                <View style={{ flex: 1, minWidth: 0 }} />
+                {inspectTicket ? (
+                  <Button theme={theme} size="xs" variant="outline" icon="MessagesSquare" label={t("sidebar.ticket.conversation")}
+                    onPress={() => { const ticketThread = inspectTicket.threadId; setInspectWorker(null); selectThread(ticketThread); }} />
+                ) : null}
+                {inspectTicket?.subscribed && SUBSCRIBED_STATUSES.includes(inspectTicket.status) ? (
+                  <Button theme={theme} size="xs" variant="ghost" label={t("sidebar.ticket.stopDirect")}
+                    onPress={() => void unsubscribe({ threadId: inspectTicket.threadId, ticketId: inspectTicket.id }).then((res) => {
+                      void queryClient.invalidateQueries({ queryKey: STATE_QUERY_KEY });
+                      if (res.ok) toast.show(t("sidebar.ticket.directStopped"), { variant: "success" });
+                      else toast.error(res.error ?? t("sidebar.actionFailed"));
+                    })} />
+                ) : null}
+                {navigation ? (
                   <Button theme={theme} size="xs" variant="ghost" icon="ExternalLink" label={t("sidebar.ticket.openSession")}
                     onPress={() => { const id = inspectWorker.agentId; setInspectWorker(null); navigation.openAgent({ agentId: id }); }} />
-                </View>
-              ) : null}
+                ) : null}
+              </View>
               <View style={{ flex: 1, minHeight: 0 }}><AgentChat agentId={inspectWorker.agentId} hostId={host.id} /></View>
             </View>
           ) : null}

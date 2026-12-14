@@ -189,7 +189,8 @@ for (const platform of ["ios", "android", "web"]) {
     assert.equal(typeof exports.default(client), "function");
     assert.ok(registrations.some(([n, i]) => n === "addSidebarHeaderItem" && i.id === "main"));
     assert.ok(registrations.some(([n, i]) => n === "addAgentPanel" && i.id === "monitor" && i.minWidth === 300));
-    assert.ok(registrations.some(([n, i]) => n === "addChatFooterItem" && i.id === "worker-ticket"));
+    // A chat-footer injection covered the last transcript line on the host; ticket controls live in the Worker modal header.
+    assert.ok(!registrations.some(([n]) => n === "addChatFooterItem"));
     assert.ok(registrations.some(([n, i]) => n === "addAction" && i.id === "open"));
     assert.ok(registrations.some(([n, i]) => n === "addKeybinding" && i.action === "open"));
     assert.deepEqual(reads, []);

@@ -45,6 +45,10 @@ Approved scope: a host-initiated cancel or a host-typed turn must pause the Work
 - Consequence: follow-up messages keep steering the same Worker instead of Router dispatching a new one.
 - Tests: host cancel pauses; host completed/failed turn pauses and stays addressable; engine interrupt keeps running; engine completed turn still reports to Router.
 
+## Follow-up: worker chat toolbar
+
+The host `addChatFooterItem` injection (`WorkerChatFooter`) could cover the last transcript line. Removed that contribution; ticket status, conversation, stop-direct, and open-session now live in the plugin-owned Worker modal header. `tests/client-loading.test.mjs` asserts no chat-footer registration; browser screenshot `_sandbox/superagent-commands/05-worker-modal-header.png`.
+
 ## Verification
 
 Delivered on branch `fix/superagent-reliability`, commit `5911f31`, pushed.

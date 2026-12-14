@@ -10,7 +10,7 @@ import { superagentDispatchRpc } from "./shared/rpc";
 import { useExecutionAgents, useSuperagentState } from "./client/query";
 import { routerStatusMark, sidebarWorkerCounts } from "./shared/sidebar-status";
 import { SidebarRouterMark, SidebarWorkerCounts } from "./client/sidebar-worker-counts";
-import { SuperagentExplorerPanel, WorkerChatFooter } from "./client/worker-footer";
+import { SuperagentExplorerPanel } from "./client/worker-footer";
 import { messages, useReportLocale } from "./client/i18n";
 
 const SETTINGS_SCREEN_ID = "general";
@@ -51,9 +51,9 @@ export default function contribute(client: PluginClientContext) {
   client.addScreen({ id: "status", title: "Superagent", Component: StatusAlias });
   client.addSidebarHeaderItem({ id: "main", title: "Superagent", Component: SuperagentSidebarItem });
 
-  // Paseo 0.20.0 Explorer/Workspace panel + 0.20.3 per-Worker chat footer.
+  // Paseo 0.20.0 Explorer/Workspace panel. Worker ticket controls live in the inline Worker modal header,
+  // not a chat-footer injection: the host footer could cover the last transcript line.
   client.addAgentPanel({ id: "monitor", title: "Superagent", icon: "Network", locations: ["explorer", "workspace"], minWidth: 300, Component: ExplorerPanel });
-  client.addChatFooterItem({ id: "worker-ticket", Component: WorkerChatFooter });
 
   // Paseo 0.20.0 unified actions + customizable shortcuts + Command Center bindings.
   client.addAction({ id: "open", title: "Superagent", icon: "Network", context: "global", run: () => openChat() });
