@@ -1483,8 +1483,16 @@ test("canceling a failed ticket keeps its status and retires the leftover worker
   const f = fixture(t, "failed");
   await f.engine.cancelTicket("ticket");
   assert.equal(f.ticket.status, "failed");
+  assert.ok(f.ticket.archivedAt, "archived marker should hide the ticket from the panel");
   assert.deepEqual(f.calls.archives, ["worker"]);
   assert.deepEqual(f.calls.workspaceArchives, ["workspace"]);
+});
+
+test("retrying an archived ticket clears the archived marker", async (t) => {
+  const f = fixture(t, "failed");
+  f.ticket.archivedAt = new Date().toISOString();
+  await f.engine.retryTicket("ticket");
+  assert.equal(f.ticket.archivedAt, null);
 });
 
 test("terminal retry preserves the previous workspace and snapshot before relaunching", async (t) => {

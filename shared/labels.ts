@@ -32,14 +32,15 @@ const latestBy = <T>(items: readonly T[], key: (item: T) => string) =>
 
 export function threadStatus(
   thread: { state: "active" | "closed"; pendingTriggers: number },
-  tickets: readonly Pick<Ticket, "status" | "updatedAt">[],
+  tickets: readonly Pick<Ticket, "status" | "updatedAt" | "archivedAt">[],
   decisions: readonly Pick<Decision, "outcome" | "createdAt">[],
   t: Translate,
 ): StatusLabel {
+  const visible = tickets.filter((k) => !k.archivedAt);
   if (thread.state === "closed") return { label: t("labels.threadStatus.closed"), tone: "muted" };
-  if (tickets.some((k) => ACTIVE_TICKET_STATUSES.includes(k.status))) return { label: t("labels.threadStatus.running"), tone: "warning" };
+  if (visible.some((k) => ACTIVE_TICKET_STATUSES.includes(k.status))) return { label: t("labels.threadStatus.running"), tone: "warning" };
   if (thread.pendingTriggers > 0) return { label: t("labels.threadStatus.pendingEval"), tone: "warning" };
-  const latestTicket = latestBy(tickets, (k) => k.updatedAt);
+  const latestTicket = latestBy(visible, (k) => k.updatedAt);
   const latestDecision = latestBy(decisions, (d) => d.createdAt);
   if (latestDecision && (latestDecision.outcome === "unparsed" || latestDecision.outcome === "error")
     && (!latestTicket || latestDecision.createdAt > latestTicket.updatedAt)) {

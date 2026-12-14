@@ -78,7 +78,7 @@ export function ChatScreen(props: ChatScreenProps) {
   const detailData = threadId ? detail.data : undefined;
   const thread = detailData?.threads.find((th) => th.id === threadId) ?? snapshot?.threads.find((th) => th.id === threadId);
   const tickets = useMemo(() => (detailData?.tickets ?? snapshot?.tickets ?? [])
-    .filter((k) => k.threadId === threadId || (threadId !== null && followsOf(k).includes(threadId))), [detailData, snapshot, threadId]);
+    .filter((k) => !k.archivedAt && (k.threadId === threadId || (threadId !== null && followsOf(k).includes(threadId)))), [detailData, snapshot, threadId]);
   const inspectTicket = inspectWorker
     ? [...(detailData?.tickets ?? []), ...(snapshot?.tickets ?? [])].find((k) => k.workerAgentId === inspectWorker.agentId)
     : undefined;

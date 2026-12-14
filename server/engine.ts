@@ -1519,7 +1519,13 @@ export class SuperagentEngine {
   async cancelTicket(ticketId: string): Promise<void> {
     const paseo = this.requirePaseo(), k = this.store.get().tickets.find((x) => x.id === ticketId);
     if (!k) throw new Error("ticket not found");
-    if (TERMINAL_TICKET_STATUSES.includes(k.status)) { if (k.workerAgentId) await retireWorker(paseo, k, true); return; }
+    if (TERMINAL_TICKET_STATUSES.includes(k.status)) {
+      if (k.workerAgentId) await retireWorker(paseo, k, true);
+      await this.patchTicket(ticketId, (x) => { x.archivedAt = new Date().toISOString(); x.subscribed = false; x.updatedAt = new Date().toISOString(); });
+      this.watchedTickets.delete(ticketId);
+      this.humanTurns.delete(ticketId);
+      return;
+    }
     await this.patchTicket(ticketId, (x, next) => { x.status = "canceled"; x.subscribed = false; x.updatedAt = new Date().toISOString(); clearWorkerRequests(next, x); });
     this.watchedTickets.delete(ticketId);
     await retireWorker(paseo, k, true);
@@ -1550,7 +1556,7 @@ export class SuperagentEngine {
           status: previous.status, startedAt: previous.startedAt ?? null, finishedAt: previous.updatedAt, lastError: previous.lastError ?? null,
           report: previous.report ?? null, provider: previous.provider ?? null }];
         Object.assign(x, { status: "pending", workerAgentId: null, workspaceId: null, ownsWorkspace: null, branchName: null, provider: null,
-          startedAt: null, attempts: 0, report: null, lastError: null, subscribed: true, requestWaitSince: null, requestWaitNotifiedAt: null,
+          startedAt: null, attempts: 0, report: null, lastError: null, subscribed: true, requestWaitSince: null, requestWaitNotifiedAt: null, archivedAt: null,
           updatedAt: new Date().toISOString() });
         clearWorkerRequests(next, x);
       });

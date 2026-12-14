@@ -50,6 +50,10 @@ Approved scope: a host-initiated cancel or a host-typed turn must pause the Work
 
 The host `addChatFooterItem` injection (`WorkerChatFooter`) could cover the last transcript line. Removed that contribution; ticket status, conversation, stop-direct, and open-session now live in the plugin-owned Worker modal header. `tests/client-loading.test.mjs` asserts no chat-footer registration; browser screenshot `_sandbox/superagent-commands/05-worker-modal-header.png`.
 
+## Follow-up: archive terminal tickets
+
+Terminal tickets (`failed`/`completed`/`canceled`) can be archived from the tasks list: the action archives the Worker agent and owned workspace, sets `Ticket.archivedAt`, and hides the ticket from the panel, thread status, failed counts, and attention summaries. Retrying an archived ticket clears `archivedAt`. `tests/lifecycle.test.mjs` and `tests/chat-view.test.mjs` cover it; browser screenshot `_sandbox/superagent-commands/06-archive-terminal.png`.
+
 ## Verification
 
 Delivered on branch `fix/superagent-reliability`, commit `5911f31`, pushed.

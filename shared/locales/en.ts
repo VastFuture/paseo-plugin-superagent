@@ -135,7 +135,7 @@ export const en = {
       badgeFollowsOther_one: "Also follows {{count}} other conversation", badgeFollowsOther_other: "Also follows {{count}} other conversations", badgeSpeculative: "Speculative",
       openSession: "Open session", inspectSession: "Preview", conversation: "Conversation", unfollow: "Unfollow", markComplete: "Mark complete", stopDirect: "Stop direct delivery",
       unfollowed: "Unfollowed; later messages in this conversation go to Router", completed: "Marked complete", directStopped: "Direct delivery stopped; later messages go to Router",
-      retry: "Retry", retrying: "Retrying…", history: "Previous attempts ({{count}})", redispatched: "Re-dispatched", cleanup: "Clean up", cleanupConfirm: "Click again to archive session and workspace", cleanedUp: "Leftover session cleaned up",
+      retry: "Retry", retrying: "Retrying…", history: "Previous attempts ({{count}})", redispatched: "Re-dispatched", cleanup: "Archive", cleanupConfirm: "Click again to archive this Worker's session and workspace and hide it", cleanedUp: "Archived and hidden from the panel",
       cancel: "Cancel", cancelConfirm: "Click again to cancel", canceled: "Ticket canceled",
     },
     threadActions: {

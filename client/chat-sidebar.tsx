@@ -125,7 +125,7 @@ function TasksTab({ snapshot, routerDecisions = snapshot.decisions, threadId, on
   const forceEval = useRpc(superagentForceEvalRpc);
   const closeThread = useCloseThread(onThreadClosed);
   const thread = threadId ? snapshot.threads.find((th) => th.id === threadId) : undefined;
-  const tickets = thread ? snapshot.tickets.filter((k) => k.threadId === thread.id || followsOf(k).includes(thread.id)) : currentTickets(snapshot.tickets);
+  const tickets = thread ? snapshot.tickets.filter((k) => !k.archivedAt && (k.threadId === thread.id || followsOf(k).includes(thread.id))) : currentTickets(snapshot.tickets);
   const agents = useExecutionAgents(hostId, currentTickets(tickets).flatMap((k) => (k.workerAgentId ? [k.workerAgentId] : [])));
   const observe = (k: Ticket) => (k.workerAgentId ? agents[k.workerAgentId] : undefined);
   const ordered = [...tickets].sort((a, b) => ticketPriority(a, observe(a)?.agent) - ticketPriority(b, observe(b)?.agent) || b.createdAt.localeCompare(a.createdAt));
@@ -314,7 +314,7 @@ function ThreadsTab({ snapshot, threadId, titles, onSelectThread, onThreadClosed
 function ThreadRow({ thread, tickets, selected, theme, onPress, onClose }: { thread: Thread; tickets: Ticket[]; selected: boolean; theme: Theme; onPress(): void; onClose?(): void }) {
   const t = useT();
   const [hovered, setHovered] = useState(false), [armed, setArmed] = useState(false), [armedWidth, setArmedWidth] = useState(0);
-  const own = tickets.filter((k) => k.threadId === thread.id);
+  const own = tickets.filter((k) => k.threadId === thread.id && !k.archivedAt);
   const status = threadStatus(thread, own, thread.lastDecision ? [thread.lastDecision] : [], t);
   const preview = thread.latestResult ? markdownPreview(thread.latestResult.text).replace(/\s+/g, " ").trim() : thread.summary ?? "";
   const workers = own.filter((k) => !TERMINAL_TICKET_STATUSES.includes(k.status)).length;
@@ -360,8 +360,8 @@ function StatusTab({ snapshot, theme, hostId, openSettings }: ChatSidebarProps &
   const sState = useSettings(superagentSettings);
   const settings = sState.status === "ready" ? sState.values : null;
   const { engine } = snapshot;
-  const running = snapshot.tickets.filter((k) => ACTIVE_TICKET_STATUSES.includes(k.status)).length;
-  const failed = snapshot.tickets.filter((k) => k.status === "failed").length;
+  const running = snapshot.tickets.filter((k) => !k.archivedAt && ACTIVE_TICKET_STATUSES.includes(k.status)).length;
+  const failed = snapshot.tickets.filter((k) => !k.archivedAt && k.status === "failed").length;
   const pending = snapshot.threads.reduce((sum, th) => sum + th.pendingTriggers, 0);
   const undelivered = snapshot.imDeliveries.filter((d) => d.status !== "sent");
   const sources = ["App", settings?.agentToolEnabled ? t("sidebar.status.sourceAgent") : null,

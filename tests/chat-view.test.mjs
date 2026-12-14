@@ -44,3 +44,13 @@ test("attention groups counts by thread and sends undelivered replies to the sta
   ]);
   assert.deepEqual(attentionItems({ ...snapshot, tickets: [], imDeliveries: [] }), []);
 });
+
+test("archived tickets are hidden from progress and attention", () => {
+  const archived = { ...snapshot, tickets: snapshot.tickets.map((t) => t.id === "bad" ? { ...t, archivedAt: "2026-01-01T00:00:00.000Z" } : t) };
+  assert.equal(threadWork(archived, "a").failed, 0);
+  assert.deepEqual(attentionItems(archived), [
+    { threadId: "a", requests: 1, failed: 0, deliveries: 0 },
+    { threadId: "b", requests: 0, failed: 0, deliveries: 1 },
+    { threadId: "c", requests: 1, failed: 0, deliveries: 0 },
+  ]);
+});

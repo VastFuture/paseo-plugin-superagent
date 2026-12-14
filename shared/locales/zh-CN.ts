@@ -104,7 +104,7 @@ export const zhCN: Translation<typeof en> = {
       defaultWorker: "默认 Worker", branch: "分支 {{name}}", runningFor: "已运行 {{elapsed}}", attempt: "第 {{count}} 次尝试", openConversationA11y: "打开对话:{{title}}", badgeDirect: "直通",
       badgeFollowing: "跟随本对话", badgeFollowsOther_other: "另跟随 {{count}} 段对话", badgeSpeculative: "投机执行", openSession: "打开会话", inspectSession: "查看", conversation: "对话", unfollow: "取消跟随",
       markComplete: "标记完成", stopDirect: "取消直通", unfollowed: "已取消跟随,本对话的后续消息交给 Router", completed: "已标记完成", directStopped: "已取消直通,后续消息交给 Router", retry: "重试", retrying: "重试中…", history: "之前的尝试（{{count}}）", redispatched: "已重新派发",
-      cleanup: "清理", cleanupConfirm: "确认清理(归档会话与工作区)", cleanedUp: "已清理遗留会话", cancel: "取消", cancelConfirm: "确认取消", canceled: "已取消 Ticket",
+      cleanup: "归档", cleanupConfirm: "确认归档(归档会话与工作区并从面板隐藏)", cleanedUp: "已归档并从面板隐藏", cancel: "取消", cancelConfirm: "确认取消", canceled: "已取消 Ticket",
     },
     threadActions: { title: "对话操作", reevaluate: "重新评估", reevaluateRequested: "已请求 Router 重新评估", close: "关闭对话", closeConfirm: "确认关闭(取消进行中的 Worker)", },
     threads: {

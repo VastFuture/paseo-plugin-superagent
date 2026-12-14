@@ -109,6 +109,7 @@ export const TicketSchema = z.object({
   retireRequested: z.boolean().optional(), workspaceId: z.string().nullish(), ownsWorkspace: z.boolean().nullish(),
   branchName: z.string().nullish(), profile: z.string().nullish(), provider: z.string().nullish(), startedAt: z.string().nullish(),
   attempts: z.number().int().nonnegative().default(0), subscribed: z.boolean().default(true), follows: z.array(z.string()).default([]),
+  archivedAt: z.string().nullish(),
   speculative: z.boolean().default(false), report: z.string().nullish(), lastError: z.string().nullish(),
   attemptHistory: z.array(TicketAttemptSchema).optional().default([]),
   createdAt: z.string(), updatedAt: z.string(),

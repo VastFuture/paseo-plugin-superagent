@@ -7,7 +7,7 @@ export type ThreadFilter = "all" | "active" | "attention" | "closed";
 
 export function threadWork(snapshot: SuperagentSnapshot, threadId: string) {
   const thread = snapshot.threads.find((t) => t.id === threadId);
-  const tickets = snapshot.tickets.filter((k) => k.threadId === threadId || followsOf(k).includes(threadId));
+  const tickets = snapshot.tickets.filter((k) => !k.archivedAt && (k.threadId === threadId || followsOf(k).includes(threadId)));
   return {
     running: tickets.filter((k) => ACTIVE_TICKET_STATUSES.includes(k.status)),
     requests: pendingWorkerRequests(tickets).length,
