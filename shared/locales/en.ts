@@ -1,7 +1,7 @@
 export const en = {
   host: {
-    commandConversations: "VastFuture Superagent conversations", commandStatus: "VastFuture Superagent status", commandSettings: "VastFuture Superagent settings",
-    slashDescription: "Delegate a task to VastFuture Superagent (Router evaluates → Worker executes; results return to this session)",
+    commandConversations: "Superagent conversations", commandStatus: "Superagent status", commandSettings: "Superagent settings",
+    slashDescription: "Delegate a task to Superagent (Router evaluates → Worker executes; results return to this session)",
   },
   labels: {
     outcome: {
@@ -63,7 +63,7 @@ export const en = {
     retry: "Retry",
     sendFailed: "Failed to send: {{error}}",
     stateRefreshFailed: "Couldn't refresh status; showing the previous data",
-    stateLoadFailed: "Couldn't load VastFuture Superagent status",
+    stateLoadFailed: "Couldn't load Superagent status",
     working: {
       evaluating: "Router is evaluating", awaiting: "Waiting for Router to evaluate", workerRunning: "Worker running · {{title}}", workersRunning_one: "{{count}} Worker running",
       workersRunning_other: "{{count}} Workers running",
@@ -74,17 +74,17 @@ export const en = {
     },
     disabled: {
       loadingConversation: "Loading conversation", statusUnavailable: "Status unavailable; retry first", loadingConfig: "Loading configuration",
-      needInference: "Configure the inference API and Router model in VastFuture Superagent settings",
+      needInference: "Configure the inference API and Router model in Superagent settings",
     },
     sidebar: { show: "Show sidebar", hide: "Hide sidebar", open: "Tasks, conversations and status", },
-    composer: { placeholderReply: "Continue the conversation…", placeholderNew: "Describe a task for VastFuture Superagent…", inputA11y: "Message to VastFuture Superagent", send: "Send", attachImage: "Attach image", removeImage: "Remove image", imagesOnly: "Only image files are supported", imageLimit: "Up to {{count}} images per message", imageTooLarge: "Each image must be {{size}} or smaller", imageTotal: "Images must total {{size}} or smaller", },
+    composer: { placeholderReply: "Continue the conversation…", placeholderNew: "Describe a task for Superagent…", inputA11y: "Message to Superagent", send: "Send", attachImage: "Attach image", removeImage: "Remove image", imagesOnly: "Only image files are supported", imageLimit: "Up to {{count}} images per message", imageTooLarge: "Each image must be {{size}} or smaller", imageTotal: "Images must total {{size}} or smaller", },
     commands: {
       loading: "Loading Worker commands…", empty: "This Worker offers no commands here.", none: "No Worker in this conversation is running or waiting to take commands.",
       error: "Couldn't load Worker commands: {{error}}", retry: "Retry", target: "Worker: {{title}}", choose: "Pick a command to pin it to this Worker.",
       noMatch: "No matching commands", keys: "↑↓ select · Enter insert · Esc close", skill: "skill",
     },
     welcome: {
-      title: "What should VastFuture Superagent do?",
+      title: "What should Superagent do?",
       body: "Router evaluates your message, then replies directly or dispatches a Worker. You can also delegate by typing /superagent in any agent session.",
       workerCannotStart: "Workers can't start", setWorkingDir: "Set a working directory to start dispatching tasks", openSettings: "Open settings", recent: "Recent conversations",
     },
@@ -191,7 +191,7 @@ export const en = {
     },
     workerBackground: {
       label: "Run Workers in the background",
-      hint: "Workers stay out of Paseo's tabs, default lists and notifications; open them from the VastFuture Superagent conversation. A per-ticket worktree workspace becomes a background workspace too. Applies to new and retried Workers",
+      hint: "Workers stay out of Paseo's tabs, default lists and notifications; open them from the Superagent conversation. A per-ticket worktree workspace becomes a background workspace too. Applies to new and retried Workers",
     },
     model: {
       title: "Model", info: "Router and watchdog call the inference API. Worker models come from the Paseo host.", inferenceBaseUrl: "Inference API base URL",

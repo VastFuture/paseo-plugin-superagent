@@ -57,9 +57,9 @@ test("the host resolves registered labels in the app language and falls back to 
       runtime.dispose();
     }
   };
-  assert.equal(resolveIn("zh-CN"), "VastFuture Superagent 运行状态");
-  assert.equal(resolveIn("en"), "VastFuture Superagent status");
-  assert.equal(resolveIn("ja"), "VastFuture Superagent status");
+  assert.equal(resolveIn("zh-CN"), "Superagent 运行状态");
+  assert.equal(resolveIn("en"), "Superagent status");
+  assert.equal(resolveIn("ja"), "Superagent status");
 });
 
 test("translate interpolates, picks English plural forms and reports unknown keys by name", () => {

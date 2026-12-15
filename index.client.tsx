@@ -28,7 +28,7 @@ function SuperagentSidebarItem({ currentScreen, openScreen, host, theme }: Plugi
   const workersQuiet = counts !== null && counts.running === 0 && counts.done === 0;
   const routerMark = routerStatusMark(snapshot);
   return (
-    <SidebarRow icon="Network" label="VastFuture Superagent"
+    <SidebarRow icon="Network" label="Superagent"
       trailing={workersQuiet ? (routerMark ? <SidebarRouterMark mark={routerMark} theme={theme} /> : null)
         : counts && (counts.running > 0 || counts.done > 0) ? <SidebarWorkerCounts counts={counts} theme={theme} /> : null}
       active={Boolean(currentScreen && ["main", "history", "status"].includes(currentScreen.screenId))}
@@ -46,17 +46,17 @@ export default function contribute(client: PluginClientContext) {
   const StatusAlias = (p: PluginScreenProps) => <ChatScreen {...p} openSettings={openSettings} defaultPanel="status" />;
   const ExplorerPanel = (p: PluginAgentPanelProps) => <SuperagentExplorerPanel {...p} openSettings={openSettings} />;
 
-  client.addScreen({ id: "main", title: "VastFuture Superagent", Component: MainScreen });
-  client.addScreen({ id: "history", title: "VastFuture Superagent", Component: HistoryAlias });
-  client.addScreen({ id: "status", title: "VastFuture Superagent", Component: StatusAlias });
-  client.addSidebarHeaderItem({ id: "main", title: "VastFuture Superagent", Component: SuperagentSidebarItem });
+  client.addScreen({ id: "main", title: "Superagent", Component: MainScreen });
+  client.addScreen({ id: "history", title: "Superagent", Component: HistoryAlias });
+  client.addScreen({ id: "status", title: "Superagent", Component: StatusAlias });
+  client.addSidebarHeaderItem({ id: "main", title: "Superagent", Component: SuperagentSidebarItem });
 
   // Paseo 0.20.0 Explorer/Workspace panel. Worker ticket controls live in the inline Worker modal header,
   // not a chat-footer injection: the host footer could cover the last transcript line.
-  client.addAgentPanel({ id: "monitor", title: "VastFuture Superagent", icon: "Network", locations: ["explorer", "workspace"], minWidth: 300, Component: ExplorerPanel });
+  client.addAgentPanel({ id: "monitor", title: "Superagent", icon: "Network", locations: ["explorer", "workspace"], minWidth: 300, Component: ExplorerPanel });
 
   // Paseo 0.20.0 unified actions + customizable shortcuts + Command Center bindings.
-  client.addAction({ id: "open", title: "VastFuture Superagent", icon: "Network", context: "global", run: () => openChat() });
+  client.addAction({ id: "open", title: "Superagent", icon: "Network", context: "global", run: () => openChat() });
   client.addAction({ id: "conversations", title: messages.message("host.commandConversations"), icon: "MessagesSquare", context: "global", run: () => openChat({ panel: "threads" }) });
   client.addAction({ id: "status", title: messages.message("host.commandStatus"), icon: "Activity", context: "global", run: () => openChat({ panel: "status" }) });
   client.addAction({ id: "settings", title: messages.message("host.commandSettings"), icon: "Settings", context: "global", run: ({ openSettings: open }) => open(SETTINGS_SCREEN_ID) });

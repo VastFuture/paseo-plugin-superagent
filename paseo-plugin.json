@@ -1,6 +1,6 @@
 {
   "id": "vast-superagent",
-  "name": "VastFuture Superagent",
+  "name": "Superagent",
   "description": "Event-driven Router/Worker orchestration for Paseo: per-thread Router triage, isolated Workers, direct delivery, slash commands, image attachments, terminal-ticket archive, and IM triggers (Feishu, DingTalk, WeCom, WeChat, QQ)",
   "icon": "assets/icon.png",
   "media": [
@@ -15,7 +15,7 @@
   ],
   "translations": {
     "zh-CN": {
-      "name": "VastFuture Superagent",
+      "name": "Superagent",
       "description": "Paseo 的事件驱动 Router/Worker 编排插件：按线程由 Router 评估并派发隔离 Worker，支持直通、/ 命令、图片附件、终态归档与飞书/钉钉/企微/微信/QQ 触发"
     }
   },
