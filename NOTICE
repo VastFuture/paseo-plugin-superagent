@@ -1,0 +1,15 @@
+VastFuture Superagent
+Modifications Copyright 2026 VastFuture contributors
+
+This repository is an independent fork of Superagent, originally created by
+lekai63 and paseo-plugin-superagent contributors:
+  https://github.com/lekai63/paseo-plugin-superagent
+
+Original work Copyright 2026 lekai63 and paseo-plugin-superagent contributors,
+licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Changes made for VastFuture Superagent include the VastFuture brand and plugin
+identity, the "/" Worker command completion popover, sent-message history,
+image attachments, terminal-ticket archiving, manual Worker intervention
+handling, and related UI and documentation updates. The original project
+remains the source of the core Router/Worker orchestration design.

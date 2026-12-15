@@ -86,6 +86,10 @@ pi Worker 与开启委派注入的 pi 会话和其他 provider 走同一条标�
 | [开发与发布](docs/development.md) | 本地开发与测试、翻译约定、打发布 Tag、iOS 闪退排查 |
 | [可靠性优化需求](docs/prd/superagent-reliability.md) | 完整优化范围、首批验收；链接技术设计与实施计划 |
 
+## 来源
+
+VastFuture Superagent 是 [lekai63](https://github.com/lekai63) 的 [Superagent](https://github.com/lekai63/paseo-plugin-superagent) 的独立二次开发分支，原项目采用 Apache-2.0 许可。本版本更换了插件身份与品牌，并新增 Worker `/` 命令补全、输入历史、图片附件、终态工单归档、人工干预处理等改进。原始版权与署名保留在 [LICENSE](LICENSE) 和 [NOTICE](NOTICE) 中。
+
 ## 许可证
 
 [Apache-2.0](LICENSE)

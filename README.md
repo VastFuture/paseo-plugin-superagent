@@ -84,6 +84,10 @@ The plugin UI follows Paseo's language setting (**Settings → General → Langu
 | [Pi integration](docs/pi-EN.md) | Pi Workers and delegation without any extension: standard MCP injection, codemode tool exposure, and Worker modes |
 | [Development and releases](docs/development-EN.md) | Local development and tests, translation conventions, tagging a release, the iOS crash investigation |
 
+## Origin
+
+VastFuture Superagent is an independent fork of [Superagent](https://github.com/lekai63/paseo-plugin-superagent) by [lekai63](https://github.com/lekai63), originally licensed under Apache-2.0. This version changes the plugin identity and branding and adds Worker `/` command completion, composer history, image attachments, terminal-ticket archiving, manual Worker intervention handling, and other fixes. Original copyright and attribution are retained in [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
 ## License
 
 [Apache-2.0](LICENSE)

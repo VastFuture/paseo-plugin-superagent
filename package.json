@@ -36,6 +36,7 @@
     "OVERVIEW.md",
     "OVERVIEW.*.md",
     "LICENSE",
+    "NOTICE",
     "assets/",
     "docs/",
     "index.client.tsx",
