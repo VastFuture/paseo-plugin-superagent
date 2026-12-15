@@ -22,7 +22,7 @@ Superagent is a plugin for [Paseo](https://paseo.sh). It runs inside a Paseo dae
 
 You need:
 
-- Paseo **0.16.0** or later on the daemon and on every client you use, with plugins enabled (**Settings → Plugins → Enable plugins**).
+- Paseo **0.20.3** or later on the daemon and on every client you use, with plugins enabled (**Settings → Plugins → Enable plugins**).
 - On the daemon host: Node.js 20 or later and `npm` on the `PATH`.
 - At least one working agent provider (claude, codex, opencode, pi, or another the daemon reports as available).
 - A working directory that Workers may edit. With per-ticket worktree isolation it must be inside a git repository; shared-directory isolation does not need git.
@@ -34,10 +34,10 @@ You do not need an API key for Superagent itself. It uses the providers you alre
 Run everything on the **daemon host**, as the user that runs Paseo.
 
 ```bash
-paseo plugin install git:https://github.com/lekai63/paseo-plugin-superagent.git
+paseo plugin install git:https://github.com/VastFuture/paseo-plugin-superagent.git
 ```
 
-Or paste the repository URL into **Settings → Plugins → Plugin source** and choose **Install plugin**. Pin a release with `--ref v0.2.0`. Upgrades are `paseo plugin update superagent`.
+Or paste the repository URL into **Settings → Plugins → Plugin source** and choose **Install plugin**. Pin a release with `--ref v0.4.0`. Upgrades are `paseo plugin update vast-superagent`.
 
 A local checkout for development is described in the [README](../README.md#installation).
 
@@ -45,7 +45,7 @@ When the install finishes, **Superagent** appears in the Paseo sidebar.
 
 ## First run
 
-1. Open **Settings → Plugins → Superagent**. The settings page is split into five tabs: Basics, Models, Rules, Execution and IM triggers.
+1. Open **Settings → Plugins → VastFuture Superagent**. The settings page is split into five tabs: Basics, Models, Rules, Execution and IM triggers.
 2. On **Basics**, fill in the **Working directory**: an absolute path on the daemon host. Choose **Worker isolation**: per-ticket worktree (default) or shared directory.
 3. On **Model**, enter the inference API base URL and Router model ID. Enter an inference API key on the same tab if required. Use HTTPS for remote endpoints. Leave the default Worker provider empty for automatic selection.
 4. Click **Save**.

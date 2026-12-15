@@ -58,6 +58,6 @@ main:
             description: |
               Install from the Git repository, pinned to this tag:
 
-              paseo plugin install git:https://github.com/lekai63/paseo-plugin-superagent.git --ref $CNB_BRANCH
+              paseo plugin install git:https://github.com/VastFuture/paseo-plugin-superagent.git --ref $CNB_BRANCH
 
               Installation and upgrade notes: see README.md (English) / README-CN.md (中文).

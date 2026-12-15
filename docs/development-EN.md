@@ -9,7 +9,7 @@ npm install
 npm run typecheck
 npm test
 paseo plugin install /absolute/path/to/paseo-plugin-superagent   # install from a local directory
-paseo plugin reload superagent                                    # reload after changing code
+paseo plugin reload vast-superagent                                    # reload after changing code
 ```
 
 If the daemon does not have plugins enabled yet, first turn on `pluginsEnabled` in `$PASEO_HOME/config.json` and then run `paseo reload`.
@@ -30,17 +30,17 @@ A state load failure stops plugin startup; it never resets state automatically. 
 
 ## Releases
 
-The plugin is distributed as a Git source: users install `git:https://github.com/lekai63/paseo-plugin-superagent.git`, and the Paseo plugin registry reviews that repository. No npm package is published.
+The plugin is distributed as a Git source: users install `git:https://github.com/VastFuture/paseo-plugin-superagent.git`, and the Paseo plugin registry reviews that repository.
 
 `.cnb.yml` runs the type check and tests on pushes to `main` and on PRs targeting `main`. Pushing a `v*` tag checks that the tag matches the `package.json` version, reruns the checks, verifies the package contents and creates a Release of the same name; it does not publish anything.
 
-1. Update the version (without tagging automatically): `npm version 0.2.0 --no-git-tag-version`, then commit `package.json` and `package-lock.json`;
-2. Tag and push to both remotes: `git tag v0.2.0 && git push github main v0.2.0 && git push origin main v0.2.0`;
+1. Update the version (without tagging automatically): `npm version 0.4.0 --no-git-tag-version`, then commit `package.json` and `package-lock.json`;
+2. Tag and push to the repository: `git tag v0.4.0 && git push origin main v0.4.0`;
 3. The pipeline verifies the tag against the `package.json` version, runs the type check and tests and runs `npm pack --dry-run --ignore-scripts`, so a tag that would ship an incomplete package fails the build.
 
 Dependency locking: a Git install runs `npm ci --omit=dev --ignore-scripts` against the committed `package-lock.json`, as declared in the manifest's `build`, so the dependency tree is fully locked. That is also what the registry review checks, so keep `package.json` and `package-lock.json` in step when upgrading a dependency.
 
-`https://github.com/lekai63/paseo-plugin-superagent` is the public repository the Paseo plugin registry reviews. Keep the two remotes in step by pushing `main` and the release tag to both; the registry resolves `main` unless a commit or tag is supplied. Before tagging you can check the package contents locally with `npm run pack:check`.
+`https://github.com/VastFuture/paseo-plugin-superagent` is the public repository the Paseo plugin registry reviews. Push `main` and the release tag there; the registry resolves `main` unless a commit or tag is supplied. Before tagging you can check the package contents locally with `npm run pack:check`.
 
 ## iOS crash investigation: avoid importing all of React Native
 

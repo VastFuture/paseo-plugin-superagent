@@ -1,6 +1,6 @@
-# Superagent
+# VastFuture Superagent
 
-Superagent turns Paseo into an event-driven orchestrator. The Router evaluates messages through an inference API. Paseo Workers execute tickets in isolated worktrees or shared directories, then report back to the conversation.
+VastFuture Superagent turns Paseo into an event-driven orchestrator. The Router evaluates messages through an inference API. Paseo Workers execute tickets in isolated worktrees or shared directories, then report back to the conversation.
 
 ## How it works
 
@@ -8,12 +8,15 @@ Superagent turns Paseo into an event-driven orchestrator. The Router evaluates m
 - **Workers.** Each ticket starts a Paseo Worker. Named profiles can specify models, permissions, or working directories. Open Workers from the Superagent Tasks sidebar.
 - **Direct delivery.** While a Worker is subscribed to a conversation, follow-up messages go straight to it without a model call.
 - **Watchdog.** A built-in check runs every 15 seconds to recover missed completions, stuck launches, timeouts and pending actions, including after a daemon restart. An optional LLM watchdog reviews task progress on an interval.
+- **Worker commands.** Typing `/` in the chat composer lists the live commands and skills of a running or waiting Worker in the conversation; the original slash text is sent to that Worker only.
+- **Composer history and image attachments.** Up and Down recall previously sent messages in the composer. Image files can be attached by file picker or clipboard paste and sent with the message to a live Worker.
+- **Ticket archive and human intervention.** Terminal tickets can be archived, which archives their Worker session and workspace and hides the ticket from the panel. Manually stopping a Worker or typing directly in its session pauses the ticket instead of marking the run as failed, and follow-ups keep going to the same Worker.
 - **Triggers.** Messages come from the plugin's chat page, the `/superagent` slash command in any agent session, an optional `superagent_dispatch` tool injected into agent sessions, and optional IM channels: Feishu, DingTalk, WeCom, WeChat (Tencent ClawBot / iLink) and QQ (OneBot 11 through NapCat).
 
 ## Setup
 
-- Requires Paseo 0.16.0 or later on the daemon and every client, and Node.js 20 or later with npm on the daemon host.
-- Open **Settings → Plugins → Superagent** and set the working directory, an absolute path on the daemon host. `worktree` isolation needs it to be inside a git repository; `shared` isolation does not.
+- Requires Paseo 0.20.3 or later on the daemon and every client, and Node.js 20 or later with npm on the daemon host.
+- Open **Settings → Plugins → VastFuture Superagent** and set the working directory, an absolute path on the daemon host. `worktree` isolation needs it to be inside a git repository; `shared` isolation does not.
 - Under Model, set a Chat Completions API base URL with function calling and the Router model ID. Enter an inference API key there if the endpoint requires Bearer authentication. Use HTTPS for remote endpoints. HTTP is supported for loopback IP addresses. Worker providers are selected separately.
 - Each IM channel is off by default. Enabling one needs that platform's bot credentials and an allowlist of senders or chats; a channel with an empty allowlist does not start. WeChat logs in by scanning a QR code shown in settings.
 - Superagent tools for Pi Workers and delegation require Pi 1.5 or later and use Pi's built-in MCP codemode channel. On earlier Pi versions, a session that receives these tools fails to start. Upgrade Pi or select a different Worker provider.

@@ -1,6 +1,6 @@
-# Superagent
+# VastFuture Superagent
 
-Superagent 让 Paseo 成为事件驱动的编排器。Router 通过独立推理 API 评估每段对话的新消息，Worker 在独立 worktree 或共享目录执行工单。Worker 汇报回到原对话。
+VastFuture Superagent 让 Paseo 成为事件驱动的编排器。Router 通过独立推理 API 评估每段对话的新消息，Worker 在独立 worktree 或共享目录执行工单。Worker 汇报回到原对话。
 
 ## 工作方式
 
@@ -8,12 +8,15 @@ Superagent 让 Paseo 成为事件驱动的编排器。Router 通过独立推理 
 - **Worker**。每张工单启动一个 Paseo Worker。具名档位可为不同任务配置模型、模式和工作目录。可以在 Superagent 任务侧栏打开 Worker 并人工接管。
 - **直通**:Worker 订阅了某个对话时,后续消息不经模型直接送达它。
 - **看门狗**:内置检查每 15 秒运行一次,找回错过的完成、卡住的启动、超时与待执行动作,daemon 重启后同样生效。可选的 LLM 看门狗按间隔检查任务进展。
+- **Worker 命令**:在对话输入框输入 `/`,列出当前会话中运行中或等待的 Worker 的实时命令与技能,原文只发给该 Worker。
+- **输入历史与图片附件**:输入框可用 ↑/↓ 翻发送历史;支持文件选择或粘贴图片,随消息发给运行中的 Worker。
+- **工单归档与人工干预**:终态工单可归档,归档其 Worker 会话与工作区并隐藏面板卡片;手动终止 Worker 或直接在 Worker 会话输入会暂停工单而不是判失败,后续消息仍发给同一个 Worker。
 - **触发来源**:插件对话页、任意 agent 会话里的 `/superagent` 斜杠命令、可选注入到 agent 会话的 `superagent_dispatch` 工具,以及可选的 IM 通道:飞书、钉钉、企业微信、微信(腾讯 ClawBot / iLink)与 QQ(OneBot 11,经 NapCat)。
 
 ## 配置
 
-- daemon 与各端客户端需要 Paseo 0.16.0 或更新版本;daemon 主机需要 Node.js 20 或更新版本及 npm。
-- 打开 **Settings → Plugins → Superagent**,填写工作目录(daemon 主机上的绝对路径)。`worktree` 隔离要求它位于 git 仓库内,`shared` 隔离不需要。
+- daemon 与各端客户端需要 Paseo 0.20.3 或更新版本;daemon 主机需要 Node.js 20 或更新版本及 npm。
+- 打开 **Settings → Plugins → VastFuture Superagent**,填写工作目录(daemon 主机上的绝对路径)。`worktree` 隔离要求它位于 git 仓库内,`shared` 隔离不需要。
 - 在「模型」中设置支持函数调用的 Chat Completions API 基础地址和 Router 模型 ID。服务需要 Bearer 鉴权时，在同一页面填写推理 API 密钥。远程地址须使用 HTTPS，回环 IP 地址可使用 HTTP。Worker 仍从 Paseo 选 provider。
 - 各 IM 通道默认关闭。开启时需要对应平台的机器人凭据,以及发送者或会话白名单;白名单为空的通道不会启动。微信通过扫描设置页里的二维码登录。
 - Pi Worker 和委派会话使用 Superagent 工具需要 Pi 1.5 或更新版本。工具走 Pi 内置的 MCP codemode 通道。在较早版本的 Pi 上，注入这些工具的会话会启动失败。请升级 Pi，或为 Worker 改用其他 provider。

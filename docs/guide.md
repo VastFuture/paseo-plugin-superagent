@@ -22,7 +22,7 @@ Superagent 是 [Paseo](https://paseo.sh) 的插件,运行在 Paseo daemon 里,�
 
 需要:
 
-- daemon 与各端客户端都是 Paseo **0.16.0** 或更新版本,并在 daemon 上开启插件(**Settings → Plugins → Enable plugins**)。
+- daemon 与各端客户端都是 Paseo **0.20.3** 或更新版本,并在 daemon 上开启插件(**Settings → Plugins → Enable plugins**)。
 - daemon 主机:Node.js 20 或更新版本,`npm` 在 `PATH` 上。
 - 至少一个可用的 agent provider(claude、codex、opencode、pi 或 daemon 报告可用的其他 provider)。
 - 一个允许 Worker 改动的目录。按 Ticket 独立 worktree 隔离时,它必须位于 git 仓库内;共享目录隔离不需要 git。
@@ -34,10 +34,10 @@ Superagent 本身不需要 API key,它使用你在 Paseo 里已经配置好的 p
 以下命令都在 **daemon 主机**上、以运行 Paseo 的用户执行。
 
 ```bash
-paseo plugin install git:https://github.com/lekai63/paseo-plugin-superagent.git
+paseo plugin install git:https://github.com/VastFuture/paseo-plugin-superagent.git
 ```
 
-也可以把仓库地址填进 **Settings → Plugins → Plugin source**,选择 **Install plugin**。用 `--ref v0.2.0` 固定到某个发布。升级用 `paseo plugin update superagent`。
+也可以把仓库地址填进 **Settings → Plugins → Plugin source**,选择 **Install plugin**。用 `--ref v0.4.0` 固定到某个发布。升级用 `paseo plugin update vast-superagent`。
 
 以本地目录开发安装见 [README](../README-CN.md#安装)。
 
@@ -45,7 +45,7 @@ paseo plugin install git:https://github.com/lekai63/paseo-plugin-superagent.git
 
 ## 首次运行
 
-1. 打开 **Settings → Plugins → Superagent**。设置页分为五个标签:基础、模型、规则、执行、IM 触发源。
+1. 打开 **Settings → Plugins → VastFuture Superagent**。设置页分为五个标签:基础、模型、规则、执行、IM 触发源。
 2. 在**基础**里填写**工作目录**:daemon 主机上的绝对路径。选择**Worker 隔离**方式:按 Ticket 独立 worktree(默认)或共享目录。
 3. 在**模型**里填写独立推理 API 地址和 Router 模型 ID。需要鉴权时，在同一页面填写推理 API 密钥。远程地址须使用 HTTPS。默认 Worker provider 可以留空自动选择。
 4. 点击**保存**。

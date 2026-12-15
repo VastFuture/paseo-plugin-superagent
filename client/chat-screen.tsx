@@ -205,7 +205,7 @@ export function ChatScreen(props: ChatScreenProps) {
         </View>
       ) : null}
       {!docked ? (
-        <Modal title="Superagent" open={sheetOpen} onOpenChange={setSheetOpen}>
+        <Modal title="VastFuture Superagent" open={sheetOpen} onOpenChange={setSheetOpen}>
           <Modal.Content contentContainerStyle={{ padding: 0, gap: 0 }}><SidebarTabs tab={tab} onTab={setTab} theme={theme} /><SidebarContent {...sidebarProps} /></Modal.Content>
         </Modal>
       ) : null}

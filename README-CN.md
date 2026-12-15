@@ -1,8 +1,8 @@
-# Superagent · Paseo 的 Router/Worker 编排插件
+# VastFuture Superagent · Paseo 的 Router/Worker 编排插件
 
 简体中文 · [English](README.md)
 
-Superagent 在 [Paseo](https://paseo.sh) 之上实现事件驱动的「超级 agent」编排:每个活跃对话(Thread)由一个轻量模型的 **Router** 统一评估新消息,只做裁决;需要动手的事按 Ticket 派发给强模型的 **Worker**,在隔离的 worktree 或共享目录里执行,完成后自动汇报回对话。消息可以来自 Paseo app、任意 agent 会话里的 `/superagent` 命令,也可以来自飞书、钉钉、企业微信、微信和 QQ。
+VastFuture Superagent 基于 lekai63 的原 Superagent 插件（Apache-2.0）二次开发，以 VastFuture 品牌维护；它在 [Paseo](https://paseo.sh) 之上实现事件驱动的「超级 agent」编排:每个活跃对话(Thread)由一个轻量模型的 **Router** 统一评估新消息,只做裁决;需要动手的事按 Ticket 派发给强模型的 **Worker**,在隔离的 worktree 或共享目录里执行,完成后自动汇报回对话。消息可以来自 Paseo app、任意 agent 会话里的 `/superagent` 命令,也可以来自飞书、钉钉、企业微信、微信和 QQ。
 
 ![Superagent 对话页](assets/screenshots/superagent-chat.png)
 
@@ -36,13 +36,15 @@ Superagent 在 [Paseo](https://paseo.sh) 之上实现事件驱动的「超级 ag
 
 ### 从 GitHub 安装
 
+> 插件市场：在 Paseo 插件审核通过并分配 registry slug 后，可直接用 `paseo plugin add <owner>/<slug>` 从市场安装。
+
 ```bash
-paseo plugin install git:https://github.com/lekai63/paseo-plugin-superagent.git
+paseo plugin install git:https://github.com/VastFuture/paseo-plugin-superagent.git
 ```
 
 daemon 克隆仓库后按 manifest 执行 `npm ci --omit=dev --ignore-scripts` 安装锁定的依赖。加 `--ref v<版本>` 可固定到某个发布 Tag。也可以把仓库地址填进 **Settings → Plugins → Plugin source**。
 
-- 用 `--ref v0.2.0` 固定到某个发布 Tag;升级用 `paseo plugin update superagent`。
+- 用 `--ref v0.4.0` 固定到某个发布 Tag;升级用 `paseo plugin update vast-superagent`。
 
 ### 从本地目录安装(开发)
 
@@ -54,7 +56,7 @@ pi Worker 与开启委派注入的 pi 会话和其他 provider 走同一条标�
 
 ## 快速开始
 
-1. 打开 **Settings → Plugins → Superagent → 模型**，设置推理 API 基础地址（例如 `https://inference.example/v1`）和 Router 模型 ID。服务要求鉴权时，在同一页面填写推理 API 密钥。远程地址须使用 HTTPS。需要派发 Worker 时，在**基础**页填写工作目录。[设置项](docs/configuration.md)
+1. 打开 **Settings → Plugins → VastFuture Superagent → 模型**，设置推理 API 基础地址（例如 `https://inference.example/v1`）和 Router 模型 ID。服务要求鉴权时，在同一页面填写推理 API 密钥。远程地址须使用 HTTPS。需要派发 Worker 时，在**基础**页填写工作目录。[设置项](docs/configuration.md)
 2. 点侧栏的 **Superagent**,在底部输入框描述任务。Router 会直接答复,或派发 Worker 执行并把结果写回对话。
 3. 在任意 agent 会话里输入 `/superagent <任务>`,把工作委派给编排层;Router 的答复回到该会话。
 4. 想从聊天工具下达指令时,按 [IM 触发源](docs/im.md) 打开对应通道并填写白名单。
@@ -67,7 +69,7 @@ pi Worker 与开启委派注入的 pi 会话和其他 provider 走同一条标�
 
 - Paseo 插件是受信任、无沙箱的代码,以 daemon 用户的权限运行。
 - 对话内容、IM 消息、附件的本机路径与 Worker 汇报会作为提示词发给你配置的 agent provider。
-- 插件状态保存在 `$PASEO_HOME/plugin-data/superagent/`;IM 凭据以明文保存在 `$PASEO_HOME/plugin-settings/superagent/`(权限 0600),微信 bot 凭证保存在 `$PASEO_HOME/plugin-data/superagent/weixin/`(0600)。
+- 插件状态保存在 `$PASEO_HOME/plugin-data/superagent/`;IM 凭据以明文保存在 `$PASEO_HOME/plugin-settings/vast-superagent/`(权限 0600),微信 bot 凭证保存在 `$PASEO_HOME/plugin-data/superagent/weixin/`(0600)。
 - IM 通道直接连接各平台官方接口(飞书开放平台、钉钉、企业微信、腾讯 iLink);QQ 连接你自己部署的 NapCat。收到的附件保存在 daemon 主机上。
 - 对话页的文件预览经 daemon 只读读取答复里链接的绝对路径;委派 MCP 只监听 `127.0.0.1` 的随机端口与随机路径。
 

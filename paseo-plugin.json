@@ -1,18 +1,22 @@
 {
-  "id": "superagent",
-  "name": "Superagent",
-  "description": "Router/Worker orchestration: a per-thread Router triages events, ticket Workers run in isolation, subscriptions pass messages straight through, and a watchdog keeps it healthy",
+  "id": "vast-superagent",
+  "name": "VastFuture Superagent",
+  "description": "Event-driven Router/Worker orchestration for Paseo: per-thread Router triage, isolated Workers, direct delivery, slash commands, image attachments, terminal-ticket archive, and IM triggers (Feishu, DingTalk, WeCom, WeChat, QQ)",
   "icon": "assets/icon.png",
   "media": [
     "assets/screenshots/superagent-chat.png",
     "assets/screenshots/superagent-new-conversation.png",
     "assets/screenshots/superagent-status.png",
     "assets/screenshots/superagent-settings-models.png",
-    "assets/screenshots/superagent-settings-im.png"
+    "assets/screenshots/superagent-settings-im.png",
+    "assets/screenshots/superagent-slash-commands.png",
+    "assets/screenshots/superagent-image-attachment.png",
+    "assets/screenshots/superagent-worker-modal.png"
   ],
   "translations": {
     "zh-CN": {
-      "description": "Router/Worker 双层编排:Router 按线程调用推理 API 评估触发事件,按 Ticket 派发隔离 Worker,线程订阅直通,看门狗巡检"
+      "name": "VastFuture Superagent",
+      "description": "Paseo 的事件驱动 Router/Worker 编排插件：按线程由 Router 评估并派发隔离 Worker，支持直通、/ 命令、图片附件、终态归档与飞书/钉钉/企微/微信/QQ 触发"
     }
   },
   "requirements": {

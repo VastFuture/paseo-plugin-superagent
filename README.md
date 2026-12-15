@@ -1,8 +1,8 @@
-# Superagent · Router/Worker orchestration for Paseo
+# VastFuture Superagent · Router/Worker orchestration for Paseo
 
 [简体中文](README-CN.md) · English
 
-Superagent adds event-driven "super-agent" orchestration on top of [Paseo](https://paseo.sh). Each active conversation (thread) gets a **Router** running on a lightweight model that evaluates every new message and only makes decisions. Work that needs doing is dispatched as a ticket to a **Worker** on a stronger model, which runs in an isolated worktree or a shared directory and reports back to the conversation when it finishes. Messages can come from the Paseo app, from the `/superagent` command in any agent session, or from Feishu, DingTalk, WeCom, WeChat and QQ.
+VastFuture Superagent (based on the original Superagent plugin by lekai63, Apache-2.0) adds event-driven "super-agent" orchestration on top of [Paseo](https://paseo.sh). Each active conversation (thread) gets a **Router** running on a lightweight model that evaluates every new message and only makes decisions. Work that needs doing is dispatched as a ticket to a **Worker** on a stronger model, which runs in an isolated worktree or a shared directory and reports back to the conversation when it finishes. Messages can come from the Paseo app, from the `/superagent` command in any agent session, or from Feishu, DingTalk, WeCom, WeChat and QQ.
 
 ![The Superagent chat page](assets/screenshots/superagent-chat.png)
 
@@ -35,13 +35,15 @@ Run these commands on the **daemon host**, as the user that runs Paseo. You can 
 
 ### From GitHub
 
+> Registry listing: after the Paseo plugin registry review approves the listing, install it from the marketplace with `paseo plugin add <owner>/<slug>` once the registry slug is assigned.
+
 ```bash
-paseo plugin install git:https://github.com/lekai63/paseo-plugin-superagent.git
+paseo plugin install git:https://github.com/VastFuture/paseo-plugin-superagent.git
 ```
 
 The daemon clones the repository and installs the locked dependencies with `npm ci --omit=dev --ignore-scripts`, as declared in the manifest. Add `--ref v<version>` to pin a release tag. You can also paste the URL into **Settings → Plugins → Plugin source**.
 
-- Pin a release with `--ref v0.2.0`; upgrade with `paseo plugin update superagent`.
+- Pin a release with `--ref v0.4.0`; upgrade with `paseo plugin update vast-superagent`.
 
 ### From a local directory (development)
 
@@ -53,7 +55,7 @@ Pi Workers and pi sessions with delegation injection use the same standard MCP i
 
 ## Quick start
 
-1. In **Settings → Plugins → Superagent → Model**, enter the inference API base URL (for example, `https://inference.example/v1`) and Router model ID. Enter an inference API key on the same tab if required. Use HTTPS for remote endpoints. Set a working directory under **Basics** to dispatch Workers. [Settings](docs/configuration-EN.md)
+1. In **Settings → Plugins → VastFuture Superagent → Model**, enter the inference API base URL (for example, `https://inference.example/v1`) and Router model ID. Enter an inference API key on the same tab if required. Use HTTPS for remote endpoints. Set a working directory under **Basics** to dispatch Workers. [Settings](docs/configuration-EN.md)
 2. Click **Superagent** in the sidebar and describe a task in the composer. The Router either replies directly or dispatches a Worker and writes the result back into the conversation.
 3. In any agent session, type `/superagent <task>` to delegate work to the orchestrator; the Router's reply comes back to that session.
 4. To take instructions from a chat app, enable the channel and fill in its allowlist as described in [IM triggers](docs/im-EN.md).
@@ -66,7 +68,7 @@ The plugin UI follows Paseo's language setting (**Settings → General → Langu
 
 - Paseo plugins are trusted, unsandboxed code that runs with the daemon user's permissions.
 - Conversation content, IM messages, local paths of downloaded attachments and Worker reports are sent as prompts to the agent providers you configure.
-- Plugin state lives in `$PASEO_HOME/plugin-data/superagent/`. IM credentials are stored in plain text in `$PASEO_HOME/plugin-settings/superagent/` (mode 0600), and the WeChat bot credentials in `$PASEO_HOME/plugin-data/superagent/weixin/` (0600).
+- Plugin state lives in `$PASEO_HOME/plugin-data/superagent/`. IM credentials are stored in plain text in `$PASEO_HOME/plugin-settings/vast-superagent/` (mode 0600), and the WeChat bot credentials in `$PASEO_HOME/plugin-data/superagent/weixin/` (0600).
 - IM channels connect directly to each platform's official API (Feishu Open Platform, DingTalk, WeCom, Tencent iLink); QQ connects to the NapCat instance you run. Received attachments are stored on the daemon host.
 - File previews in the chat page read absolute paths linked from replies, read-only, through the daemon. The delegation MCP server listens only on `127.0.0.1`, on a random port and secret path.
 
