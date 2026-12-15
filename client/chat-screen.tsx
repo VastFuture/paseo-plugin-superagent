@@ -7,7 +7,7 @@ import type { SuperagentSnapshot } from "../shared/model";
 import { SUBSCRIBED_STATUSES } from "../shared/model";
 import { buildChatEntries } from "../shared/chat";
 import { closeChatTab, entryChatTab, openChatTab } from "../shared/chat-tabs";
-import { directTickets, followsOf } from "../shared/execution";
+import { commandTickets, directTickets, followsOf } from "../shared/execution";
 import type { DispatchImage, WorkerCommandTarget } from "../shared/model";
 import { TYPE } from "../shared/design";
 import { markdownPreview, relativeTime, threadStatus, ticketStatusLabel, ticketStatusTone } from "../shared/labels";
@@ -145,7 +145,7 @@ export function ChatScreen(props: ChatScreenProps) {
   };
 
   const directs = thread && thread.state !== "closed" ? directTickets(tickets, thread.id) : [];
-  const commandWorkers = directs.map((ticket) => ({ id: ticket.id, title: ticket.title, workerAgentId: ticket.workerAgentId ?? "" }));
+  const commandWorkers = thread ? commandTickets(tickets, thread.id).map((ticket) => ({ id: ticket.id, title: ticket.title, workerAgentId: ticket.workerAgentId ?? "" })) : [];
   const hint: ComposerHint = !threadId ? { icon: "Sparkles", label: t("chat.hint.newConversation") }
     : thread?.state === "closed" ? { icon: "RotateCcw", label: t("chat.hint.closed") }
     : directs.length === 1 ? { icon: "CornerDownRight", label: t("chat.hint.direct", { title: directs[0].title }) }

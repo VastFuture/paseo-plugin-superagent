@@ -157,7 +157,7 @@ export function ChatComposer({ theme, layout, metrics, placeholder, hint, disabl
 
   return (
     <View style={{ paddingHorizontal: layout.compact ? space.md : space.lg, paddingBottom: layout.compact ? space.md : space.lg, alignItems: "center" }}>
-      {text.startsWith("/") && workers.length ? <View style={{ width: "100%", maxWidth: metrics.maxWidth, backgroundColor: theme.colors.surface1, borderRadius: radius.bubble, borderWidth: HAIRLINE, borderColor: theme.colors.border, padding: space.md }}>
+      {text.startsWith("/") || text.startsWith(String.fromCharCode(0xFF0F)) ? <View style={{ width: "100%", maxWidth: metrics.maxWidth, backgroundColor: theme.colors.surface1, borderRadius: radius.bubble, borderWidth: HAIRLINE, borderColor: theme.colors.border, padding: space.md }}>
         <WorkerCommands hostId={hostId} threadId={threadId ?? ""} workers={workers} theme={theme}
           onPick={(worker, command) => { resetHistory(); commandToken.current = command; setText(`/${command} `); setWorkerCommand({ ticketId: worker.id, agentId: worker.workerAgentId }); }} />
       </View> : null}

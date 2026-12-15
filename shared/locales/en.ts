@@ -79,7 +79,7 @@ export const en = {
     sidebar: { show: "Show sidebar", hide: "Hide sidebar", open: "Tasks, conversations and status", },
     composer: { placeholderReply: "Continue the conversation…", placeholderNew: "Describe a task for Superagent…", inputA11y: "Message to Superagent", send: "Send", attachImage: "Attach image", removeImage: "Remove image", imagesOnly: "Only image files are supported", imageLimit: "Up to {{count}} images per message", imageTooLarge: "Each image must be {{size}} or smaller", imageTotal: "Images must total {{size}} or smaller", },
     commands: {
-      loading: "Loading Worker commands…", empty: "This Worker offers no commands here.", none: "No subscribed Worker is available to take commands.",
+      loading: "Loading Worker commands…", empty: "This Worker offers no commands here.", none: "No Worker in this conversation is running or waiting to take commands.",
       error: "Couldn't load Worker commands: {{error}}", retry: "Retry", target: "Worker: {{title}}", choose: "Pick a command to pin it to this Worker.",
     },
     welcome: {

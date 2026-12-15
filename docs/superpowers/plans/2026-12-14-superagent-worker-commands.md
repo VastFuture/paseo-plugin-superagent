@@ -64,6 +64,12 @@ ArrowUp/ArrowDown on web recall sent messages per composer draft key (last 50), 
 - Sent-message history persists in `localStorage` per composer draft key (last 50), and arrow-key handling is attached for all web layouts (Enter-to-send still respects compact layout).
 - Browser evidence `_sandbox/superagent-commands/07-image-attached.png`; reload/paste/history persistence verified.
 
+## Follow-up: slash eligibility and empty hint
+
+- `/` now targets any live (`running`/`waiting`) Worker associated with the conversation even when it is not subscribed, and closed conversations are allowed (the command reopens them); terminal/retired/foreign targets still reject.
+- Typing `/` with no eligible Worker renders the explanatory hint instead of nothing; full-width `／` is also recognized.
+- Covered by `tests/lifecycle.test.mjs`, `tests/execution.test.mjs`, `tests/chat-ux-client.test.mjs`.
+
 ## Verification
 
 Delivered on branch `fix/superagent-reliability`, commit `5911f31`, pushed.

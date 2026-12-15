@@ -184,6 +184,20 @@ test("worker command selection pins its target and failed restore keeps that tar
   button(render(), "Send").props.onPress();
 });
 
+test("typing slash shows an explanatory hint when no Worker can take commands", async () => {
+  const h = await harness("../client/chat-composer.tsx");
+  const render = () => h.render(() => h.exports.ChatComposer({
+    theme, layout: { platform: "web", compact: false }, metrics: { bubble: { size: 15, lineHeight: 22 } },
+    hostId: "slash-empty", threadId: "thread-empty", commandWorkers: [], hint: { icon: "Route", label: "Router" },
+    draftKey: "slash-empty", disabledReason: null, onSubmit: async () => true,
+  }));
+  const input = () => nodes(render(), (n) => n.type === "TextInput")[0];
+  input().props.onChangeText("/");
+  const tree = expand(render(), (type, props) => type(props));
+  const text = nodes(tree, (n) => typeof n.props?.children === "string" && n.props.children.includes("running or waiting"));
+  assert.ok(text.length, "slash should render the no-Worker hint");
+});
+
 test("arrow keys recall sent message history and restore an empty draft", async () => {
   const h = await harness("../client/chat-composer.tsx");
   const sent = [];

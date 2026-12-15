@@ -283,13 +283,12 @@ test("followed conversation slash command has no thread prefix", async (t) => {
   assert.equal(calls.sends[0].text, "/review");
 });
 
-test("command target cannot escape its subscription, agent identity or conversation", async (t) => {
+test("command target cannot escape its agent identity, live state, or conversation", async (t) => {
   for (const mutate of [
-    (f) => { f.ticket.subscribed = false; },
     (f) => { f.ticket.workerAgentId = "replacement"; },
     (f) => { f.ticket.status = "completed"; },
-    (f) => { f.state.threads[0].state = "closed"; },
     (f) => { f.ticket.retireRequested = true; },
+    (f) => { f.ticket.threadId = "other"; f.state.threads.push({ ...f.state.threads[0], id: "other", key: "manual:other" }); },
   ]) {
     const f = fixture(t);
     mutate(f);
@@ -299,6 +298,23 @@ test("command target cannot escape its subscription, agent identity or conversat
     assert.deepEqual(f.calls.sends, []);
     assert.deepEqual(f.calls.evals, []);
     assert.equal(f.state.triggers.length, 0);
+  }
+});
+
+test("a live Worker receives slash commands even when unsubscribed or the conversation is closed", async (t) => {
+  for (const mutate of [
+    (f) => { f.ticket.subscribed = false; },
+    (f) => { f.state.threads[0].state = "closed"; },
+  ]) {
+    const f = fixture(t);
+    mutate(f);
+    const catalog = await f.engine.workerCommands({ threadId: "thread", ticketId: "ticket", agentId: "worker" });
+    assert.ok(catalog.commands.some((command) => command.name === "review"));
+    const result = await f.engine.dispatch({ threadId: "thread", task: "/review", workerCommand: { ticketId: "ticket", agentId: "worker" } });
+    assert.equal(result.directDelivered, true);
+    assert.equal(f.calls.sends[0].text, "/review");
+    assert.equal(f.state.threads[0].state, "active");
+    assert.deepEqual(f.calls.evals, []);
   }
 });
 

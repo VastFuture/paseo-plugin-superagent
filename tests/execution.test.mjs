@@ -27,6 +27,16 @@ test("direct delivery fans out to every active subscription that has a session",
   assert.deepEqual(directTickets([running, ticket("unsubscribed", { subscribed: false })]).map((entry) => entry.id), ["one"]);
 });
 
+test("command targets include live conversation workers even when not subscribed", () => {
+  const { commandTickets } = execution;
+  assert.deepEqual(commandTickets([ticket("one")], "thread").map((entry) => entry.id), ["one"]);
+  assert.deepEqual(commandTickets([ticket("waiting", { status: "waiting", subscribed: false })], "thread").map((entry) => entry.id), ["waiting"]);
+  assert.deepEqual(commandTickets([ticket("followed", { threadId: "other", follows: ["thread"], subscribed: false })], "thread").map((entry) => entry.id), ["followed"]);
+  assert.deepEqual(commandTickets([ticket("archived", { archivedAt: "2026-01-01" })], "thread"), []);
+  assert.deepEqual(commandTickets([ticket("done", { status: "completed" })], "thread"), []);
+  assert.deepEqual(commandTickets([ticket("other", { threadId: "other" })], "thread"), []);
+});
+
 test("session permission and provider errors remain distinct from Ticket lifecycle", () => {
   const agent = { id: "worker", status: "running", pendingPermissions: [{}] };
   assert.equal(agentStatus(agent).label, "等待权限");

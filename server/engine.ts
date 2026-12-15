@@ -321,13 +321,13 @@ export class SuperagentEngine {
     await this.store.ready;
     const state = this.store.get();
     const thread = threadId ? state.threads.find((th) => th.id === threadId) : undefined;
-    if (!thread) throw new Error("Worker command requires an open conversation");
-    if (thread.state === "closed") throw new Error("Conversation is closed; open it before sending a Worker command");
+    if (!thread) throw new Error("Worker command requires a conversation");
     const ticket = state.tickets.find((k) => k.id === target.ticketId);
     if (!ticket) throw new Error("Worker command target ticket not found");
     if (ticket.workerAgentId !== target.agentId) throw new Error("Worker command target agent does not match its ticket");
-    if (!ticket.subscribed || ticket.retireRequested || !SUBSCRIBED_STATUSES.includes(ticket.status)) throw new Error("Worker command target is not available");
-    if (!subscribesTo(ticket, thread.id) || (Boolean(thread.imConversationKey) && !ticketInConversation(state, ticket, thread.id))) throw new Error("Worker command target is not subscribed to this conversation");
+    if (ticket.retireRequested || !SUBSCRIBED_STATUSES.includes(ticket.status)) throw new Error("Worker command target is not available");
+    const associated = ticket.threadId === thread.id || followsOf(ticket).includes(thread.id);
+    if (!associated || (Boolean(thread.imConversationKey) && !ticketInConversation(state, ticket, thread.id))) throw new Error("Worker command target is not associated with this conversation");
     return ticket;
   }
 

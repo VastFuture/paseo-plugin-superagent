@@ -11,6 +11,11 @@ export const directTickets = (tickets: readonly Ticket[], threadId?: string): Ti
   tickets.filter((t) => (threadId ? subscribesTo(t, threadId) : t.subscribed)
     && SUBSCRIBED_STATUSES.includes(t.status) && Boolean(t.workerAgentId));
 
+/** Workers a `/` command may target: live in this conversation even when not subscribed to normal thread messages. */
+export const commandTickets = (tickets: readonly Ticket[], threadId: string): Ticket[] =>
+  tickets.filter((t) => !t.archivedAt && Boolean(t.workerAgentId) && SUBSCRIBED_STATUSES.includes(t.status)
+    && (t.threadId === threadId || followsOf(t).includes(threadId)));
+
 export interface ExecutionAgent {
   id: string;
   status: string;
