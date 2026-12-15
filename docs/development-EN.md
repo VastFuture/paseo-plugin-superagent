@@ -8,7 +8,7 @@
 npm install
 npm run typecheck
 npm test
-paseo plugin install /absolute/path/to/paseo-plugin-superagent   # install from a local directory
+paseo plugin install /absolute/path/to/vast-superagent   # install from a local directory
 paseo plugin reload vast-superagent                                    # reload after changing code
 ```
 
@@ -30,7 +30,7 @@ A state load failure stops plugin startup; it never resets state automatically. 
 
 ## Releases
 
-The plugin is distributed as a Git source: users install `git:https://github.com/VastFuture/paseo-plugin-superagent.git`, and the Paseo plugin registry reviews that repository.
+The plugin is distributed as a Git source: users install `git:https://github.com/VastFuture/vast-superagent.git`, and the Paseo plugin registry reviews that repository.
 
 `.cnb.yml` runs the type check and tests on pushes to `main` and on PRs targeting `main`. Pushing a `v*` tag checks that the tag matches the `package.json` version, reruns the checks, verifies the package contents and creates a Release of the same name; it does not publish anything.
 
@@ -40,7 +40,7 @@ The plugin is distributed as a Git source: users install `git:https://github.com
 
 Dependency locking: a Git install runs `npm ci --omit=dev --ignore-scripts` against the committed `package-lock.json`, as declared in the manifest's `build`, so the dependency tree is fully locked. That is also what the registry review checks, so keep `package.json` and `package-lock.json` in step when upgrading a dependency.
 
-`https://github.com/VastFuture/paseo-plugin-superagent` is the public repository the Paseo plugin registry reviews. Push `main` and the release tag there; the registry resolves `main` unless a commit or tag is supplied. Before tagging you can check the package contents locally with `npm run pack:check`.
+`https://github.com/VastFuture/vast-superagent` is the public repository the Paseo plugin registry reviews. Push `main` and the release tag there; the registry resolves `main` unless a commit or tag is supplied. Before tagging you can check the package contents locally with `npm run pack:check`.
 
 ## iOS crash investigation: avoid importing all of React Native
 

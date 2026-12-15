@@ -1,5 +1,5 @@
 {
-  "name": "@vastfuture/paseo-plugin-superagent",
+  "name": "@vastfuture/vast-superagent",
   "version": "0.4.0",
   "description": "VastFuture Superagent — event-driven Router/Worker orchestration for Paseo: per-thread Router triage, isolated Workers, direct delivery, slash commands, image attachments, terminal-ticket archive, and IM triggers (Feishu, DingTalk, WeCom, WeChat, QQ)",
   "keywords": [
@@ -17,13 +17,13 @@
     "vastfuture"
   ],
   "license": "Apache-2.0",
-  "homepage": "https://github.com/VastFuture/paseo-plugin-superagent",
+  "homepage": "https://github.com/VastFuture/vast-superagent",
   "bugs": {
-    "url": "https://github.com/VastFuture/paseo-plugin-superagent/issues"
+    "url": "https://github.com/VastFuture/vast-superagent/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/VastFuture/paseo-plugin-superagent.git"
+    "url": "git+https://github.com/VastFuture/vast-superagent.git"
   },
   "type": "module",
   "engines": {

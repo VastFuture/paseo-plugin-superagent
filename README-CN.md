@@ -39,7 +39,7 @@ VastFuture Superagent 基于 lekai63 的原 Superagent 插件（Apache-2.0）二
 > 插件市场：在 Paseo 插件审核通过并分配 registry slug 后，可直接用 `paseo plugin add <owner>/<slug>` 从市场安装。
 
 ```bash
-paseo plugin install git:https://github.com/VastFuture/paseo-plugin-superagent.git
+paseo plugin install git:https://github.com/VastFuture/vast-superagent.git
 ```
 
 daemon 克隆仓库后按 manifest 执行 `npm ci --omit=dev --ignore-scripts` 安装锁定的依赖。加 `--ref v<版本>` 可固定到某个发布 Tag。也可以把仓库地址填进 **Settings → Plugins → Plugin source**。

@@ -38,7 +38,7 @@ Run these commands on the **daemon host**, as the user that runs Paseo. You can 
 > Registry listing: after the Paseo plugin registry review approves the listing, install it from the marketplace with `paseo plugin add <owner>/<slug>` once the registry slug is assigned.
 
 ```bash
-paseo plugin install git:https://github.com/VastFuture/paseo-plugin-superagent.git
+paseo plugin install git:https://github.com/VastFuture/vast-superagent.git
 ```
 
 The daemon clones the repository and installs the locked dependencies with `npm ci --omit=dev --ignore-scripts`, as declared in the manifest. Add `--ref v<version>` to pin a release tag. You can also paste the URL into **Settings → Plugins → Plugin source**.

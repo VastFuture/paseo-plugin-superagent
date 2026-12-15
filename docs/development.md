@@ -8,7 +8,7 @@
 npm install
 npm run typecheck
 npm test
-paseo plugin install /absolute/path/to/paseo-plugin-superagent   # 以本地目录安装
+paseo plugin install /absolute/path/to/vast-superagent   # 以本地目录安装
 paseo plugin reload vast-superagent                                    # 改代码后重载
 ```
 
@@ -30,7 +30,7 @@ paseo plugin reload vast-superagent                                    # 改代�
 
 ## 发布
 
-插件以 Git 来源分发:用户安装 `git:https://github.com/VastFuture/paseo-plugin-superagent.git`,Paseo 官方插件目录审阅的是这个仓库。
+插件以 Git 来源分发:用户安装 `git:https://github.com/VastFuture/vast-superagent.git`,Paseo 官方插件目录审阅的是这个仓库。
 
 `.cnb.yml` 在 `main` 推送与指向 `main` 的 PR 上跑类型检查与测试。推送 `v*` Tag 时校验 Tag 与 `package.json` 版本一致、重跑检查、核对打包内容,并创建同名 Release;不发布任何包。
 
@@ -40,7 +40,7 @@ paseo plugin reload vast-superagent                                    # 改代�
 
 依赖锁定:Git 安装按 manifest 的 `build` 执行 `npm ci --omit=dev --ignore-scripts`,读取入库的 `package-lock.json`,依赖树完全锁定;插件目录审阅检查的也是这一条,升级依赖时同时改 `package.json` 与 `package-lock.json`。
 
-`https://github.com/VastFuture/paseo-plugin-superagent` 是 Paseo 官方插件目录审阅用的公开仓库。发版时推送 `main` 与发布 Tag;未指定 commit 或 Tag 时目录按当时的 `main` 审阅。打 Tag 前可在本地检查包内容:`npm run pack:check`。
+`https://github.com/VastFuture/vast-superagent` 是 Paseo 官方插件目录审阅用的公开仓库。发版时推送 `main` 与发布 Tag;未指定 commit 或 Tag 时目录按当时的 `main` 审阅。打 Tag 前可在本地检查包内容:`npm run pack:check`。
 
 ## iOS 闪退排查:避免整包导入 React Native
 

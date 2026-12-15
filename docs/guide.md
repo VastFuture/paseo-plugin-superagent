@@ -34,7 +34,7 @@ Superagent 本身不需要 API key,它使用你在 Paseo 里已经配置好的 p
 以下命令都在 **daemon 主机**上、以运行 Paseo 的用户执行。
 
 ```bash
-paseo plugin install git:https://github.com/VastFuture/paseo-plugin-superagent.git
+paseo plugin install git:https://github.com/VastFuture/vast-superagent.git
 ```
 
 也可以把仓库地址填进 **Settings → Plugins → Plugin source**,选择 **Install plugin**。用 `--ref v0.4.0` 固定到某个发布。升级用 `paseo plugin update vast-superagent`。

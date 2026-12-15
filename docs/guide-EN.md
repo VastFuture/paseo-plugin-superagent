@@ -34,7 +34,7 @@ You do not need an API key for Superagent itself. It uses the providers you alre
 Run everything on the **daemon host**, as the user that runs Paseo.
 
 ```bash
-paseo plugin install git:https://github.com/VastFuture/paseo-plugin-superagent.git
+paseo plugin install git:https://github.com/VastFuture/vast-superagent.git
 ```
 
 Or paste the repository URL into **Settings → Plugins → Plugin source** and choose **Install plugin**. Pin a release with `--ref v0.4.0`. Upgrades are `paseo plugin update vast-superagent`.
