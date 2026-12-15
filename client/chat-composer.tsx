@@ -8,7 +8,7 @@ import type { WorkerCommandTarget } from "../shared/model";
 import type { ChatMetrics } from "./chat-messages";
 import { pickWebImages, readWebHistory, readWebSendShortcut, subscribeWebImagePaste, writeWebHistory, type PickedImage } from "./web";
 import { chatTokens, HAIRLINE, radius, space, toneColor, WEB_TRANSITION, withAlpha, type Theme } from "./ui";
-import { WorkerCommands, type CommandWorker } from "./worker-commands";
+import { filterCommands, useWorkerCommands, WorkerCommands, type CommandWorker } from "./worker-commands";
 import { useT } from "./i18n";
 
 const MAX_INPUT_HEIGHT = 200;
@@ -68,8 +68,28 @@ export function ChatComposer({ theme, layout, metrics, placeholder, hint, disabl
   const [historyIndex, setHistoryIndex] = useState(-1);
   const historyDraft = useRef("");
   const resetHistory = () => { setHistoryIndex(-1); historyDraft.current = ""; };
-  const changeText = (val: string) => { resetHistory(); setText(val); };
+  const [slashActive, setSlashActive] = useState(0);
+  const [slashDismissed, setSlashDismissed] = useState(false);
+  const changeText = (val: string) => { resetHistory(); setSlashDismissed(false); setSlashActive(0); setText(val); };
   const web = layout.platform === "web";
+  const fullwidthSlash = String.fromCharCode(0xFF0F);
+  const rawSlash = text.startsWith("/") || text.startsWith(fullwidthSlash);
+  const slashAfter = rawSlash ? text.slice(1) : "";
+  const slashQuery = rawSlash && !/\s/.test(slashAfter) ? slashAfter : null;
+  const commandWorker = workers[0];
+  const commandQuery = useWorkerCommands(hostId, threadId ?? "", commandWorker);
+  const filteredCommands = slashQuery === null ? [] : filterCommands(commandQuery.data?.commands ?? [], slashQuery);
+  const slashOpen = slashQuery !== null && !slashDismissed;
+  const commandsLoading = commandQuery.isPending === true || (!commandQuery.data && !commandQuery.isError);
+  const commandsError = commandQuery.isError ? String(commandQuery.error ?? "") : commandQuery.data?.error ?? null;
+  const chooseCommand = (worker: CommandWorker, command: string) => {
+    resetHistory();
+    setSlashDismissed(false);
+    setSlashActive(0);
+    commandToken.current = command;
+    setText(`/${command} `);
+    setWorkerCommand({ ticketId: worker.id, agentId: worker.workerAgentId });
+  };
   const minHeight = web ? metrics.bubble.lineHeight * 2 + 4 : metrics.bubble.lineHeight + 9;
   const height = Math.min(MAX_INPUT_HEIGHT, Math.max(minHeight, contentHeight));
   const canSend = Boolean(text.trim()) && !busy && !disabledReason;
@@ -118,6 +138,19 @@ export function ChatComposer({ theme, layout, metrics, placeholder, hint, disabl
   const onKeyPress = (event: WebKeyPressEvent) => {
     const n = event.nativeEvent;
     if (n.isComposing || n.keyCode === 229) return;
+    if (slashOpen) {
+      if (n.key === "Escape") { setSlashDismissed(true); event.preventDefault(); return; }
+      if (filteredCommands.length) {
+        const active = Math.min(slashActive, filteredCommands.length - 1);
+        if (n.key === "ArrowDown") { setSlashActive((active + 1) % filteredCommands.length); event.preventDefault(); return; }
+        if (n.key === "ArrowUp") { setSlashActive((active - 1 + filteredCommands.length) % filteredCommands.length); event.preventDefault(); return; }
+        if ((n.key === "Enter" && !n.shiftKey) || n.key === "Tab") {
+          event.preventDefault();
+          chooseCommand(commandWorker!, filteredCommands[active].name);
+          return;
+        }
+      }
+    }
     if (n.key === "ArrowUp" || n.key === "ArrowDown") {
       const list = historyFor(draftKey);
       if (!list.length) return;
@@ -126,6 +159,8 @@ export function ChatComposer({ theme, layout, metrics, placeholder, hint, disabl
         if (historyIndex < 0) historyDraft.current = text;
         const next = historyIndex < 0 ? list.length - 1 : Math.max(0, historyIndex - 1);
         setHistoryIndex(next);
+        setSlashDismissed(false);
+        setSlashActive(0);
         setWorkerCommand(null);
         setText(list[next]);
         event.preventDefault();
@@ -135,10 +170,14 @@ export function ChatComposer({ theme, layout, metrics, placeholder, hint, disabl
       event.preventDefault();
       if (historyIndex < list.length - 1) {
         setHistoryIndex(historyIndex + 1);
+        setSlashDismissed(false);
+        setSlashActive(0);
         setWorkerCommand(null);
         setText(list[historyIndex + 1]);
       } else {
         setHistoryIndex(-1);
+        setSlashDismissed(false);
+        setSlashActive(0);
         setWorkerCommand(null);
         setText(historyDraft.current);
       }
@@ -157,17 +196,19 @@ export function ChatComposer({ theme, layout, metrics, placeholder, hint, disabl
 
   return (
     <View style={{ paddingHorizontal: layout.compact ? space.md : space.lg, paddingBottom: layout.compact ? space.md : space.lg, alignItems: "center" }}>
-      {text.startsWith("/") || text.startsWith(String.fromCharCode(0xFF0F)) ? <View style={{ width: "100%", maxWidth: metrics.maxWidth, backgroundColor: theme.colors.surface1, borderRadius: radius.bubble, borderWidth: HAIRLINE, borderColor: theme.colors.border, padding: space.md }}>
-        <WorkerCommands hostId={hostId} threadId={threadId ?? ""} workers={workers} theme={theme}
-          onPick={(worker, command) => { resetHistory(); commandToken.current = command; setText(`/${command} `); setWorkerCommand({ ticketId: worker.id, agentId: worker.workerAgentId }); }} />
-      </View> : null}
-      <View style={{
-        width: "100%", maxWidth: metrics.maxWidth, gap: layout.compact ? space.sm : space.md,
-        paddingTop: layout.compact ? 10 : 14, paddingBottom: layout.compact ? space.sm : 10, paddingHorizontal: layout.compact ? space.md : space.lg,
-        borderRadius: radius.bubble, borderWidth: HAIRLINE,
-        borderColor: focused ? mix(theme.colors.border, theme.colors.foregroundMuted, 0.5) : tokens.card.pillBorder,
-        backgroundColor: theme.colors.surface1, ...WEB_TRANSITION, ...(focused ? tokens.card.shadowHover : tokens.card.shadow),
-      }}>
+      <View style={{ width: "100%", maxWidth: metrics.maxWidth, position: "relative", zIndex: 20 }}>
+        {slashOpen ? (
+          <WorkerCommands worker={commandWorker} visible={filteredCommands} filter={slashQuery ?? ""}
+            activeIndex={Math.min(slashActive, Math.max(0, filteredCommands.length - 1))} loading={commandsLoading} error={commandsError}
+            theme={theme} onPick={chooseCommand} onRetry={() => void commandQuery.refetch?.()} onHover={setSlashActive} />
+        ) : null}
+        <View style={{
+          width: "100%", gap: layout.compact ? space.sm : space.md,
+          paddingTop: layout.compact ? 10 : 14, paddingBottom: layout.compact ? space.sm : 10, paddingHorizontal: layout.compact ? space.md : space.lg,
+          borderRadius: radius.bubble, borderWidth: HAIRLINE,
+          borderColor: focused ? mix(theme.colors.border, theme.colors.foregroundMuted, 0.5) : tokens.card.pillBorder,
+          backgroundColor: theme.colors.surface1, ...WEB_TRANSITION, ...(focused ? tokens.card.shadowHover : tokens.card.shadow),
+        }}>
         <View>
           <Text aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none" selectable={false}
             onLayout={(e) => setContentHeight(e.nativeEvent.layout.height)} style={{ position: "absolute", left: 0, right: 0, top: 0, opacity: 0, ...inputFont }}>
@@ -216,6 +257,7 @@ export function ChatComposer({ theme, layout, metrics, placeholder, hint, disabl
             </Pressable>
           </View>
         </View>
+      </View>
       </View>
       {failed ? <View style={{ width: "100%", maxWidth: metrics.maxWidth, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm, paddingTop: space.sm }}>
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>

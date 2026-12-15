@@ -184,6 +184,41 @@ test("worker command selection pins its target and failed restore keeps that tar
   button(render(), "Send").props.onPress();
 });
 
+test("slash suggestions filter as you type and accept with the keyboard", async () => {
+  const h = await harness("../client/chat-composer.tsx", { snapshot: { commands: [
+    { name: "goal", description: "Set a goal", kind: "command" },
+    { name: "compact", description: "Compact session", kind: "command" },
+    { name: "goal-skills", description: "Skill helper", kind: "skill" },
+  ], error: null } });
+  const workers = [{ id: "ticket-1", title: "API worker", workerAgentId: "agent-1" }];
+  const render = () => expand(h.render(() => h.exports.ChatComposer({
+    theme, layout: { platform: "web", compact: false }, metrics: { bubble: { size: 15, lineHeight: 22 } },
+    hostId: "slash-kbd", threadId: "thread-1", commandWorkers: workers, hint: { icon: "Route", label: "Router" },
+    draftKey: "slash-kbd", disabledReason: null, onSubmit: async () => true,
+  })), (fn, props) => fn(props));
+  const input = () => nodes(render(), (n) => n.type === "TextInput")[0];
+  const key = (k) => input().props.onKeyPress({ nativeEvent: { key: k }, preventDefault() {} });
+  input().props.onChangeText("/");
+  assert.ok(button(render(), "goal"), "goal should be listed");
+  assert.ok(button(render(), "compact"), "compact should be listed");
+  input().props.onChangeText("/co");
+  assert.equal(button(render(), "goal"), undefined, "non-matching commands are hidden");
+  assert.ok(button(render(), "compact"), "matching command stays visible");
+  input().props.onChangeText("/go");
+  key("ArrowDown");
+  key("Enter");
+  assert.equal(input().props.value, "/goal-skills ");
+  input().props.onChangeText("/goal-skills now");
+  assert.equal(button(render(), "goal-skills"), undefined, "menu closes once arguments are typed");
+  input().props.onChangeText("/go");
+  assert.ok(button(render(), "goal"), "menu reopens while editing the command token");
+  key("Escape");
+  assert.equal(button(render(), "goal"), undefined, "Escape dismisses the menu");
+  input().props.onChangeText("/com");
+  key("Enter");
+  assert.equal(input().props.value, "/compact ");
+});
+
 test("typing slash shows an explanatory hint when no Worker can take commands", async () => {
   const h = await harness("../client/chat-composer.tsx");
   const render = () => h.render(() => h.exports.ChatComposer({

@@ -61,6 +61,7 @@ export const zhCN: Translation<typeof en> = {
     commands: {
       loading: "正在读取 Worker 命令…", empty: "这个 Worker 在此没有可用的命令。", none: "当前会话没有正在运行或等待的 Worker 来接收命令。",
       error: "无法读取 Worker 命令：{{error}}", retry: "重试", target: "Worker：{{title}}", choose: "选择一条命令以固定到该 Worker。",
+      noMatch: "没有匹配的命令", keys: "↑↓ 选择 · Enter 插入 · Esc 关闭", skill: "技能",
     },
     welcome: {
       title: "要交给 Superagent 做什么?", body: "Router 会评估你的消息,直接答复,或派发 Worker 执行。在任意 agent 会话里输入 /superagent 也能委派。", workerCannotStart: "Worker 无法启动", setWorkingDir: "先设置工作目录,即可派发任务",

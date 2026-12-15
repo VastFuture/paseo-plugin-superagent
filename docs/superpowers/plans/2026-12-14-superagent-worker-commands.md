@@ -70,6 +70,12 @@ ArrowUp/ArrowDown on web recall sent messages per composer draft key (last 50), 
 - Typing `/` with no eligible Worker renders the explanatory hint instead of nothing; full-width `／` is also recognized.
 - Covered by `tests/lifecycle.test.mjs`, `tests/execution.test.mjs`, `tests/chat-ux-client.test.mjs`.
 
+## Follow-up: slash completion popover
+
+- Replaced the full-width in-flow command list with a compact popover anchored above the composer (absolute, no layout shift, max height 300 with scrollable rows).
+- Typing after `/` filters commands; rows show name, argument hint, description, and skill badge; active row highlighted; keyboard ↑/↓ moves, Enter/Tab inserts, Esc dismisses; typing arguments closes the menu; mouse hover syncs the active row.
+- Browser evidence `_sandbox/superagent-commands/08-slash-popover.png`, `09-slash-filter.png`, `10-slash-popover-narrow.png`; covered by `tests/chat-ux-client.test.mjs`.
+
 ## Verification
 
 Delivered on branch `fix/superagent-reliability`, commit `5911f31`, pushed.

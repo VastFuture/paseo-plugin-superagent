@@ -81,6 +81,7 @@ export const en = {
     commands: {
       loading: "Loading Worker commands…", empty: "This Worker offers no commands here.", none: "No Worker in this conversation is running or waiting to take commands.",
       error: "Couldn't load Worker commands: {{error}}", retry: "Retry", target: "Worker: {{title}}", choose: "Pick a command to pin it to this Worker.",
+      noMatch: "No matching commands", keys: "↑↓ select · Enter insert · Esc close", skill: "skill",
     },
     welcome: {
       title: "What should Superagent do?",
