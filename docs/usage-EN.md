@@ -18,6 +18,16 @@ Each evaluation includes saved constraints, append-only history stubs (kept up t
 6. **Viewing results**: the latest Router replies and Worker reports are persisted with the thread, so they remain visible in the conversation after the thread is closed and the Worker session reclaimed; old data is restored from the retained decisions/reports. New reports store the original text, while the Router's evaluation input is still truncated within the existing budget. The chat page reads the latest 120 triggers and decisions of a thread at a time; earlier records are not shown.
 7. **Sidebar status**: to the left of Superagent is a fixed Network icon that follows the Paseo theme colors. To the right of the label, a "blue dot + number" shows the number of running Workers (it uses the same geometry as the count in better-paseo's "Tasks" row, aligned vertically between the two rows; the number scales with Paseo's interface font size), with the blue dot having a spinning halo; a "green dot + number" shows the number of Workers that completed this round and are on standby. When either count is 0 its dot and number are hidden, and when both are 0 or the status is unavailable, no counts are shown on the right. It updates live from the current Worker sessions; reclaimed sessions are not accumulated into the completed count, and queued tasks that have not started are not counted as running Workers. With the system's reduce-motion setting on, the halo stays still. When no Worker is running or on standby, a blue ring indicates Router evaluation and a red dot indicates evaluation errors on threads with pending triggers.
 
+## Image messages
+
+The Web composer accepts selected or pasted images with accompanying text: up to four images, 10 MiB per image and 20 MiB in total.
+
+Images go to the conversation's subscribed Workers. Without a subscription, Superagent reuses and re-subscribes a running or waiting local Worker; if none is available, it starts a default Worker. Model, working directory, isolation and launch retries use the existing execution settings. Router inference does not receive image payloads.
+
+On failure, use Restore below the composer to recover the text and images, resolve the error and send again. Retrying a ticket only restarts the Worker; it does not replay images. State stores image names and types only. A client exit or process restart can lose undelivered image payloads, requiring you to attach them again. Images never bypass pending permissions or questions.
+
+Partial delivery to multiple Workers also returns an error listing successful and failed targets. Restoring and resending the draft targets all subscriptions again; unsubscribe successful targets first to avoid duplicate execution.
+
 ## Interface language
 
 - The plugin UI follows Paseo's language setting (Settings → General → Language): with Simplified Chinese it shows Chinese, and every other language (including a non-Simplified-Chinese language resolved from "Follow system") shows English. Switching takes effect immediately without reloading the plugin, and input drafts and open tabs are unchanged.

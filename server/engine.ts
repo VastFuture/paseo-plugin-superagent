@@ -130,6 +130,8 @@ export class SuperagentEngine {
   private evalFailures = new Map<string, number>(); private evalErrors = new Map<string, number>(); private actionFailures = new Map<string, number>();
   private actionChain: Promise<void> = Promise.resolve(); private deliveryChain: Promise<void> = Promise.resolve();
   private intakeChain: Promise<unknown> = Promise.resolve();
+  private imageIntakeChains = new Map<string, Promise<unknown>>();
+  private launchingImages = new Map<string, DispatchImage[]>();
   workingDirProbe: WorkingDirProbe = nodeWorkingDirProbe;
   private workingDirIssue: string | null = null; private workingDirCheck: { key: string; at: number } | null = null;
   private sharedWorkspaceCache = new Map<string, PaseoWorkspaceHandle>();
@@ -311,6 +313,14 @@ export class SuperagentEngine {
   }
 
   private serializeIntake<T>(input: DispatchInput, receive: () => Promise<T>): Promise<T> {
+    if (!input.origin && input.images?.length) {
+      const key = input.threadId ?? input.threadKey ?? "new";
+      const next = (this.imageIntakeChains.get(key) ?? Promise.resolve()).catch(() => {}).then(receive);
+      this.imageIntakeChains.set(key, next);
+      const release = () => { if (this.imageIntakeChains.get(key) === next) this.imageIntakeChains.delete(key); };
+      void next.then(release, release);
+      return next;
+    }
     if (!input.origin) return receive();
     const next = this.intakeChain.then(receive);
     this.intakeChain = next.catch(() => {});
@@ -417,12 +427,25 @@ export class SuperagentEngine {
     });
 
     const direct = input.context || admission.status === "filtered" || input.workerCommand ? [] : this.subscribedTickets(state, thread.id).filter((k) => k.workerAgentId);
+    let imageTicket: Ticket | undefined;
     if (input.images?.length) {
-      if (!input.workerCommand && !direct.length) throw new Error("Images can only be sent to a subscribed Worker; open or resume a Worker first");
       if (input.images.reduce((sum, image) => sum + image.data.length, 0) > 28_000_000) throw new Error("Images exceed the 20 MiB total limit");
+      if (queuedBeforeStart || input.context || admission.status !== "pending") throw new Error("Images require an active Worker message");
+      if (!input.workerCommand && !direct.length) {
+        const available = state.tickets.find((k) => k.threadId === thread.id && !k.archivedAt && !k.retireRequested && !k.speculative
+          && k.workerAgentId && SUBSCRIBED_STATUSES.includes(k.status));
+        if (available) direct.push(available);
+        else imageTicket = {
+          id: newId("tkt"), threadId: thread.id, title: thread.title, mandate: text,
+          status: "pending", workerAgentId: null, pendingRequests: [], workspaceId: null, ownsWorkspace: null, branchName: null,
+          profile: null, provider: null, startedAt: null, attempts: 0, attemptHistory: [], subscribed: true, follows: [], speculative: false,
+          report: null, lastError: null, createdAt: now, updatedAt: now,
+        };
+      }
     }
-    const update = input.origin ? this.store.durableUpdate.bind(this.store) : this.store.update.bind(this.store);
-    await update((next) => {
+    const update = input.origin || input.images?.length ? this.store.durableUpdate.bind(this.store) : this.store.update.bind(this.store);
+    if (imageTicket) this.launchingImages.set(imageTicket.id, input.images!);
+    try { await update((next) => {
       if (!next.threads.some((th) => th.id === thread!.id)) next.threads.push(thread!);
       if (admission.status === "filtered") {
         const filtered = next.triggers.filter((tr) => tr.threadId === thread!.id && tr.status === "filtered").sort((a, b) => a.receivedAt.localeCompare(b.receivedAt));
@@ -437,11 +460,42 @@ export class SuperagentEngine {
         target.updatedAt = now; target.lastActivityAt = now;
       }
       next.triggers.push(trigger);
+      if (imageTicket) {
+        next.tickets.push(imageTicket);
+        next.decisions.push(newDecision(thread!.id, [trigger.id], "dispatch", { ticketId: imageTicket.id, rationale: "Start the default Worker for image delivery" }));
+      } else if (input.images?.length && !input.workerCommand) {
+        for (const k of next.tickets) if (direct.some((target) => target.id === k.id) && k.threadId === thread!.id) k.subscribed = true;
+      }
       if (receiptKey) next.imReceipts.push({ key: receiptKey, threadId: thread!.id, triggerId: trigger.id });
-    });
+    }); } catch (error) { if (imageTicket) this.launchingImages.delete(imageTicket.id); throw error; }
     if (admission.status === "filtered") return null;
     if (admission.status === "delivered") return { threadId: thread.id, triggerId: trigger.id, directDelivered: false, note: admission.note ?? null };
     if (queuedBeforeStart) return { threadId: thread.id, triggerId: trigger.id, directDelivered: false, note: "queued until the orchestrator engine starts" };
+    if (input.images?.length && !input.workerCommand) {
+      try {
+        if (imageTicket) {
+          try { await this.startTicket(imageTicket.id); } finally { this.launchingImages.delete(imageTicket.id); }
+          const launched = this.store.get().tickets.find((k) => k.id === imageTicket!.id);
+          if (!launched?.workerAgentId || !SUBSCRIBED_STATUSES.includes(launched.status)) throw new Error(launched?.lastError || "Image Worker is no longer available");
+          await this.store.update((next) => {
+            const tr = next.triggers.find((x) => x.id === trigger.id);
+            if (tr) { tr.status = "delivered"; tr.note = `direct → worker ${launched.workerAgentId}`; }
+          });
+        } else {
+          if (!await this.deliverDirect(trigger, direct, input.images)) throw new Error("Worker is awaiting input or is no longer available");
+        }
+        return { threadId: thread.id, triggerId: trigger.id, directDelivered: true, note: null };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        await this.store.update((next) => {
+          const tr = next.triggers.find((x) => x.id === trigger.id);
+          if (tr) { tr.status = "failed"; tr.note = `Image delivery failed: ${truncate(message, 200)}`; }
+          const k = imageTicket && next.tickets.find((x) => x.id === imageTicket!.id);
+          if (k?.status === "pending") { k.status = "failed"; k.lastError = truncate(message, 500); k.updatedAt = new Date().toISOString(); }
+        });
+        throw error;
+      }
+    }
     if (input.workerCommand) {
       const target = input.workerCommand;
       const out = await this.sendToWorker(target.ticketId, text, "steer", () => {}, input.images);
@@ -745,6 +799,7 @@ export class SuperagentEngine {
       target.status = delivered.length ? "delivered" : "pending";
       target.note = delivered.length ? `direct → workers of ${delivered.join(", ")}` : `direct delivery failed: ${failures.join("; ") || "no subscriber has a live session"}`;
     });
+    if (images?.length && (failures.length || !delivered.length)) throw new Error(`Images delivered to: ${delivered.join(", ") || "none"}; failed: ${failures.join("; ") || "no subscriber has a live session"}`);
     return delivered.length > 0;
   }
 
@@ -833,7 +888,7 @@ export class SuperagentEngine {
     let state = this.store.get();
     const thread = state.threads.find((th) => th.id === threadId);
     if (!thread || thread.state === "closed") return;
-    const scoped = conversationView(state, threadId), batch = scoped.triggers.filter((tr) => tr.threadId === threadId && tr.status === "pending");
+    const scoped = conversationView(state, threadId), batch = scoped.triggers.filter((tr) => tr.threadId === threadId && tr.status === "pending" && !tr.images?.length);
     if (!batch.length) return;
     const s = this.settingsValues;
     const worker: RouterWorkerEnvironment = {
@@ -1176,6 +1231,7 @@ export class SuperagentEngine {
         modeId, thinkingOptionId, workingDir, isolation: this.settingsValues.workerIsolation,
         instructionFiles: await this.instructionFilesFor(workingDir), background: this.settingsValues.workerBackground,
         attempt: (cur.attemptHistory ?? []).length + 1,
+        images: this.launchingImages.get(ticketId),
         sharedWorkspace: this.settingsValues.workerIsolation === "shared" ? await this.sharedWorkspaceFor(workingDir, custom && cur.profile ? cur.profile : workspaceTitles(DEFAULT_WORKSPACE_TITLE)) : null,
       });
       this.markEngineTurn(launch.agentId);
@@ -1278,6 +1334,18 @@ export class SuperagentEngine {
 
   private async recover(): Promise<void> {
     await this.store.ready;
+    await this.store.update((next) => {
+      for (const tr of next.triggers) if (tr.status === "pending" && tr.images?.length) {
+        tr.status = "failed"; tr.note = "Image delivery was interrupted; restore the failed draft or attach the images again and resend";
+      }
+      for (const decision of next.decisions) {
+        if (decision.outcome !== "dispatch" || !decision.ticketId || !decision.triggerIds.some((id) => next.triggers.some((tr) => tr.id === id && tr.images?.length && tr.status === "failed"))) continue;
+        const ticket = next.tickets.find((k) => k.id === decision.ticketId);
+        if (ticket && !ticket.workerAgentId && ["pending", "launching"].includes(ticket.status)) {
+          ticket.status = "failed"; ticket.lastError = "Image payload was interrupted; attach the images again and resend"; ticket.updatedAt = new Date().toISOString();
+        }
+      }
+    });
     await this.flushQueuedBeforeStart();
     const state = this.store.get();
     for (const th of state.threads) if (th.state === "active" && state.triggers.some((tr) => tr.threadId === th.id && tr.status === "pending")) this.scheduleEval(th.id, 0);
@@ -1473,6 +1541,7 @@ export class SuperagentEngine {
     let acted = 0;
     for (const d of state.imDeliveries) if (d.status === "pending" && !this.sendingDeliveries.has(d.id)) { acted++; void this.sendImDelivery(d.id); }
     for (const k of state.tickets) {
+      if (this.launchingImages.has(k.id)) continue;
       if (k.status === "pending" && state.threads.find((th) => th.id === k.threadId)?.state === "active") { acted++; void this.startTicket(k.id).catch((e) => console.error("[superagent] pending ticket recovery failed", e)); }
       else if (k.status === "launching" && Date.now() - (k.startedAt ? Date.parse(k.startedAt) : 0) > LAUNCH_STUCK_MS) { acted++; await this.settleLaunchFailure(k.id, "launch stuck (watchdog)"); }
       else if (["running", "waiting"].includes(k.status) && k.workerAgentId) {

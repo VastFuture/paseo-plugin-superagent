@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import test from "node:test";
 import { SuperagentEngine } from "../server/engine.ts";
+import { SuperagentStore } from "../server/store.ts";
 import { FeishuSource } from "../server/feishu.ts";
 import { emptyState, SuperagentStateSchema } from "../shared/model.ts";
 import { splitImReply } from "../server/im-replies.ts";
@@ -3656,11 +3657,210 @@ test("an image message goes to the subscribed Worker and keeps no replay", async
   assert.equal(entry.images, 1);
 });
 
-test("image messages are rejected without a subscribed Worker and record nothing", async t => {
+test("an image without a Worker starts a default ticket with the attachment in its first task", async t => {
   const f = fixture(t, "completed");
-  await assert.rejects(() => f.engine.dispatch({ threadId: "thread", task: "look", images: [{ data: "aGVsbG8=", mimeType: "image/png" }] }), /subscribed Worker/);
+  const images = [{ data: "aGVsbG8=", mimeType: "image/png", name: "shot.png" }];
+  const launch = deferred();
+  f.controls.createAgent = async () => launch.promise;
+  const sending = f.engine.dispatch({ threadId: "thread", task: "look", images });
+  void sending.catch(() => {});
+  await until(() => f.calls.workerCreates.length === 1);
+  const ticket = f.state.tickets.find(k => k.id !== "ticket");
+  assert.equal(ticket.status, "launching");
+  assert.equal(ticket.subscribed, true);
+  assert.equal(ticket.speculative, false);
+  assert.equal(f.state.triggers[0].text, "look");
+  assert.deepEqual(f.state.triggers[0].images, [{ mimeType: "image/png", name: "shot.png" }]);
   assert.deepEqual(f.calls.sends, []);
+  await f.engine.runEval("thread");
+  assert.deepEqual(f.calls.requests, [], "pending images must not trigger Router inference");
+  launch.resolve({ id: "new-worker" });
+  const result = await sending;
+  assert.equal(result.directDelivered, true);
+  assert.equal(ticket.workerAgentId, "new-worker");
+  assert.match(f.calls.workerCreates[0].prompt, /\nlook$/);
+  assert.deepEqual(f.calls.workerCreates[0].images, [{ data: "aGVsbG8=", mimeType: "image/png" }]);
+  assert.deepEqual(f.calls.sends, [], "no placeholder turn or second task is needed");
+  assert.equal(f.state.triggers[0].status, "delivered");
+  assert.equal(f.state.decisions.find(d => d.ticketId === ticket.id)?.outcome, "dispatch");
+  assert.deepEqual(f.calls.evals, []);
+});
+
+test("image messages reuse running and waiting Workers including unsubscribed local Workers", async t => {
+  for (const status of ["running", "waiting"]) for (const subscribed of [true, false]) {
+    const f = fixture(t, status, subscribed);
+    const result = await f.engine.dispatch({ threadId: "thread", task: "look", images: [{ data: "aGVsbG8=", mimeType: "image/png" }] });
+    assert.equal(result.directDelivered, true);
+    assert.equal(f.state.tickets.length, 1);
+    assert.equal(f.ticket.subscribed, true);
+    assert.equal(f.calls.sends[0].id, "worker");
+    assert.equal(f.calls.creates, 0);
+  }
+});
+
+test("concurrent image messages create one default Worker and deliver both attachments", async t => {
+  const f = fixture(t, "completed");
+  const images = [{ data: "aGVsbG8=", mimeType: "image/png" }];
+  const results = await Promise.all(["first", "second"].map(task => f.engine.dispatch({ threadId: "thread", task, images })));
+  assert.ok(results.every(r => r.directDelivered));
+  assert.equal(f.calls.workerCreates.length, 1);
+  assert.equal(f.state.tickets.length, 2);
+  assert.match(f.calls.workerCreates[0].prompt, /\nfirst$/);
+  assert.deepEqual(f.calls.sends.map(s => s.text), ["second"]);
+});
+
+test("an image can start a new conversation without Router inference", async t => {
+  const f = fixture(t, "completed");
+  const result = await f.engine.dispatch({ task: "inspect this", images: [{ data: "aGVsbG8=", mimeType: "image/png" }] });
+  assert.notEqual(result.threadId, "thread");
+  assert.equal(result.directDelivered, true);
+  assert.equal(f.state.tickets.find(k => k.threadId === result.threadId).workerAgentId, "new-worker");
+  assert.deepEqual(f.calls.requests, []);
+});
+
+test("image launch failure is visible and never falls back to Router inference", async t => {
+  const f = fixture(t, "completed");
+  f.values.maxTicketAttempts = 0;
+  f.controls.createAgent = async () => { throw new Error("launch offline"); };
+  await assert.rejects(f.engine.dispatch({ threadId: "thread", task: "look", images: [{ data: "aGVsbG8=", mimeType: "image/png" }] }), /launch offline/);
+  assert.equal(f.state.tickets.find(k => k.id !== "ticket").status, "failed");
+  const trigger = f.state.triggers.find(tr => tr.images?.length);
+  assert.equal(trigger.status, "failed");
+  assert.match(trigger.note, /launch offline/);
+  assert.deepEqual(f.calls.sends, []);
+});
+
+test("image launch retries keep the attachment until a Worker starts", async t => {
+  const f = fixture(t, "completed");
+  let attempts = 0;
+  f.controls.createAgent = async () => { if (++attempts === 1) throw new Error("temporary launch failure"); return { id: "retried-worker" }; };
+  const result = await f.engine.dispatch({ threadId: "thread", task: "look", images: [{ data: "aGVsbG8=", mimeType: "image/png" }] });
+  assert.equal(result.directDelivered, true);
+  assert.equal(attempts, 2);
+  assert.equal(f.calls.sends.length, 0);
+  assert.ok(f.calls.workerCreates.every(c => c.images?.[0]?.data === "aGVsbG8="));
+  assert.doesNotMatch(JSON.stringify(f.state), /aGVsbG8=/);
+});
+
+test("image admission persists before any Worker creation and reports failed durable writes", async t => {
+  const f = fixture(t, "completed");
+  f.store.durableUpdate = async () => { throw new Error("disk unavailable"); };
+  await assert.rejects(f.engine.dispatch({ threadId: "thread", task: "look", images: [{ data: "aGVsbG8=", mimeType: "image/png" }] }), /disk unavailable/);
   assert.equal(f.state.triggers.length, 0);
+  assert.equal(f.state.tickets.length, 1);
+  assert.equal(f.calls.creates, 0);
+});
+
+test("image startup and delivery work through real durable state cloning and reload", async t => {
+  const f = fixture(t, "completed");
+  const home = mkdtempSync(join(process.env.HOME, ".cache/tmp/opencode/superagent-image-store-"));
+  const previous = process.env.PASEO_HOME;
+  process.env.PASEO_HOME = home;
+  try {
+    const store = new SuperagentStore();
+    await store.update(next => Object.assign(next, structuredClone(f.state)));
+    f.engine.store = store;
+    const result = await f.engine.dispatch({ threadId: "thread", task: "look", images: [{ data: "aGVsbG8=", mimeType: "image/png" }] });
+    assert.equal(result.directDelivered, true);
+    await store.flush();
+    const restored = new SuperagentStore().get();
+    assert.equal(restored.triggers[0].status, "delivered");
+    assert.equal(restored.tickets.find(k => k.id !== "ticket").workerAgentId, "new-worker");
+    assert.doesNotMatch(JSON.stringify(restored), /aGVsbG8=/);
+  } finally {
+    await f.engine.stop();
+    if (previous === undefined) delete process.env.PASEO_HOME; else process.env.PASEO_HOME = previous;
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("recovery marks interrupted image messages failed instead of claiming a payload replay", async t => {
+  const f = fixture(t, "completed");
+  f.state.triggers.push({ id: "lost-image", kind: "manual", sender: "user", threadKey: "manual:test", threadId: "thread",
+    text: "look", images: [{ mimeType: "image/png" }], receivedAt: oldTime, status: "pending" });
+  await f.engine.recover();
+  assert.equal(f.state.triggers[0].status, "failed");
+  assert.match(f.state.triggers[0].note, /image.*resend/i);
+  assert.deepEqual(f.calls.requests, []);
+  assert.equal(f.calls.creates, 0);
+});
+
+test("recovery fails pending and launching image tickets instead of starting without their payload", async t => {
+  for (const status of ["pending", "launching"]) {
+    const f = fixture(t, status);
+    f.state.triggers.push({ id: "lost-image", kind: "manual", sender: "user", threadKey: "manual:test", threadId: "thread",
+      text: "look", images: [{ mimeType: "image/png" }], receivedAt: oldTime, status: "pending" });
+    f.state.decisions.push({ id: "image-dispatch", threadId: "thread", triggerIds: ["lost-image"], outcome: "dispatch", ticketId: "ticket", createdAt: oldTime });
+    await f.engine.recover();
+    assert.equal(f.ticket.status, "failed");
+    assert.match(f.ticket.lastError, /image.*resend/i);
+    assert.equal(f.calls.creates, 0);
+  }
+});
+
+test("watchdog cannot take ownership of an image launch published during durable admission", async t => {
+  const f = fixture(t, "completed");
+  let watchdog;
+  f.store.durableUpdate = async mutate => { mutate(f.state); watchdog = f.engine.reconcile(); await watchdog; };
+  const result = await f.engine.dispatch({ threadId: "thread", task: "look", images: [{ data: "aGVsbG8=", mimeType: "image/png" }] });
+  assert.equal(result.directDelivered, true);
+  assert.equal(f.calls.workerCreates.length, 1);
+  assert.equal(f.calls.workerCreates[0].images[0].data, "aGVsbG8=");
+  assert.equal(f.engine.launchingImages.size, 0);
+});
+
+test("image delivery errors preserve a failed trigger instead of returning text-only success", async t => {
+  const f = fixture(t, "running");
+  f.controls.send = async () => { throw new Error("provider offline"); };
+  await assert.rejects(f.engine.dispatch({ threadId: "thread", task: "look", images: [{ data: "aGVsbG8=", mimeType: "image/png" }] }), /provider offline/);
+  assert.equal(f.state.triggers[0].status, "failed");
+  assert.deepEqual(f.calls.evals, []);
+});
+
+test("images respect pending Worker requests without creating a replacement Worker", async t => {
+  const f = fixture(t, "running");
+  f.controls.pendingPermissions.set("worker", [toolRequest]);
+  await assert.rejects(f.engine.dispatch({ threadId: "thread", task: "look", images: [{ data: "aGVsbG8=", mimeType: "image/png" }] }), /awaiting input/);
+  assert.equal(f.state.tickets.length, 1);
+  assert.deepEqual(f.calls.sends, []);
+  assert.equal(f.state.triggers.find(tr => tr.images?.length).status, "failed");
+});
+
+test("closing a thread during image Worker launch prevents attachment delivery", async t => {
+  const f = fixture(t, "completed");
+  const launch = deferred();
+  f.controls.createAgent = async () => launch.promise;
+  const sending = f.engine.dispatch({ threadId: "thread", task: "look", images: [{ data: "aGVsbG8=", mimeType: "image/png" }] });
+  void sending.catch(() => {});
+  await until(() => f.calls.workerCreates.length === 1);
+  await f.engine.closeThread("thread");
+  const rejected = assert.rejects(sending, /available|canceled|closed/);
+  launch.resolve({ id: "new-worker" });
+  await rejected;
+  assert.deepEqual(f.calls.sends, []);
+  assert.ok(f.calls.archives.includes("new-worker"));
+});
+
+test("an image Worker launch does not block IM intake in another conversation", async t => {
+  const f = fixture(t, "completed"), launch = deferred();
+  f.controls.createAgent = async () => launch.promise;
+  const sending = f.engine.dispatch({ threadId: "thread", task: "look", images: [{ data: "aGVsbG8=", mimeType: "image/png" }] });
+  void sending.catch(() => {});
+  try {
+    await until(() => f.calls.workerCreates.length === 1);
+    const incoming = f.engine.dispatch({ task: "other chat", origin: { channel: "feishu", chatId: "other-chat", senderId: "test-user", messageId: "new-message" } });
+    await until(() => f.state.triggers.some(tr => tr.text === "other chat"));
+    await incoming;
+  } finally { launch.resolve({ id: "new-worker" }); await sending; }
+});
+
+test("partial image fan-out failures report delivered and failed Workers instead of success", async t => {
+  const f = fixture(t, "running");
+  f.state.tickets.push({ ...f.ticket, id: "second-ticket", workerAgentId: "offline-worker" });
+  f.ref("offline-worker").send = async () => { throw new Error("offline"); };
+  await assert.rejects(f.engine.dispatch({ threadId: "thread", task: "look", images: [{ data: "aGVsbG8=", mimeType: "image/png" }] }), /delivered.*ticket.*second-ticket.*offline/i);
+  assert.equal(f.state.triggers[0].status, "failed");
+  assert.deepEqual(f.calls.evals, []);
 });
 
 test("a slash command can carry images to its pinned Worker", async t => {

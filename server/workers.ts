@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { PaseoApi, PaseoWorkspaceHandle } from "@getpaseo/client";
-import { beijingDate, slugify, TICKET_LABEL, type Ticket } from "../shared/model";
+import { beijingDate, slugify, TICKET_LABEL, type DispatchImage, type Ticket } from "../shared/model";
 import { isPiProviderSelection, PI_PERMISSION_MODE_ENV } from "../shared/pi-modes";
 import { bounded } from "./deadline";
 
@@ -102,6 +102,7 @@ export interface WorkerLaunchEnv {
   sharedWorkspace: PaseoWorkspaceHandle | null;
   background: boolean;
   attempt?: number;
+  images?: DispatchImage[];
 }
 
 type WorkspaceHandle = Awaited<ReturnType<PaseoApi["workspaces"]["create"]>>;
@@ -147,6 +148,7 @@ export async function launchWorker(paseo: PaseoApi, provider: string, ticket: Ti
       ...(piMode ? { env: { [PI_PERMISSION_MODE_ENV]: piMode } } : {}),
       title: ticket.title,
       prompt: composeWorkerPrompt(ticket, env.workingDir, env.isolation, env.instructionFiles),
+      ...(env.images?.length ? { images: env.images.map(({ data, mimeType }) => ({ data, mimeType })) } : {}),
       labels: { [TICKET_LABEL]: ticket.id },
       metadata: { "superagent.ticketId": ticket.id, "superagent.threadId": ticket.threadId },
       background: env.background,
