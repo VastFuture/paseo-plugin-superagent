@@ -11,7 +11,7 @@ const theme = { colors: { surface0: "#ffffff", surface1: "#fafafa", surface2: "#
 const plain = (v) => JSON.parse(JSON.stringify(v));
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
 
-async function harness(entry, { save = async () => ({ ok: true }), rpc = save, query = {}, toast = {}, timers = false, snapshot } = {}) {
+async function harness(entry, { save = async () => ({ ok: true }), rpc = save, query = {}, toast = {}, timers = false, snapshot, useQueryHook } = {}) {
   const result = await build({
     entryPoints: [fileURLToPath(new URL(entry, import.meta.url))], bundle: true, format: "cjs", platform: "neutral", target: "es2020", jsx: "automatic",
     external: ["react", "react/jsx-runtime", "react-native", "@getpaseo/*", "@tanstack/react-query", "zod"], write: false,
@@ -34,7 +34,7 @@ async function harness(entry, { save = async () => ({ ok: true }), rpc = save, q
     "@getpaseo/plugin/client": { defineTranslations, useTranslation: () => ({ locale: "en", t: (key) => key }),
       useRpc: (contract) => { if (!rpcs.has(contract)) rpcs.set(contract, (input) => rpc(input, contract)); return rpcs.get(contract); }, useActionScope() {}, useActionHandler() {}, useSubscription: () => ({ status: "live" }), usePaseo: () => ({}), useSettings: () => ({ status: "loading" }) },
     "@getpaseo/plugin/client/ui": { Icon: "Icon", ScrollView: "ScrollView", Loading: "Loading", AgentChat: "AgentChat", Markdown: "Markdown", Modal: { Content: "Modal.Content" }, TextInput: "TextInput", useToast: () => ({ error() {}, show() {}, ...toast }) },
-    "@tanstack/react-query": { useQuery: () => ({ data: snapshot }), useQueries: () => [], useQueryClient: () => ({ invalidateQueries() {}, ...query }) }, zod,
+    "@tanstack/react-query": { useQuery: useQueryHook ?? (() => ({ data: snapshot })), useQueries: () => [], useQueryClient: () => ({ invalidateQueries() {}, ...query }) }, zod,
   };
   const sandbox = { module: { exports: {} }, require: (name) => { assert.ok(name in modules, name); return modules[name]; }, console,
     setTimeout: timers ? (fn) => { const id = ++nextTimer; scheduled.set(id, fn); return id; } : setTimeout,
@@ -42,6 +42,7 @@ async function harness(entry, { save = async () => ({ ok: true }), rpc = save, q
   sandbox.exports = sandbox.module.exports;
   runInNewContext(result.outputFiles[0].text.replaceAll("get: () => from[key]", "value: from[key]"), sandbox);
   return { exports: sandbox.module.exports, render(fn) { cursor = 0; effects.length = 0; const tree = fn(); for (const effect of effects) effect(); return tree; },
+    remount() { hooks.length = 0; },
     async flushTimers() { const tasks = [...scheduled.values()]; scheduled.clear(); tasks.forEach((fn) => fn()); await new Promise(setImmediate); } };
 }
 
@@ -219,7 +220,7 @@ test("slash suggestions filter as you type and accept with the keyboard", async 
   assert.equal(input().props.value, "/compact ");
 });
 
-test("typing slash shows an explanatory hint when no Worker can take commands", async () => {
+test("typing slash shows loading while the default Worker starts", async () => {
   const h = await harness("../client/chat-composer.tsx");
   const render = () => h.render(() => h.exports.ChatComposer({
     theme, layout: { platform: "web", compact: false }, metrics: { bubble: { size: 15, lineHeight: 22 } },
@@ -229,8 +230,106 @@ test("typing slash shows an explanatory hint when no Worker can take commands", 
   const input = () => nodes(render(), (n) => n.type === "TextInput")[0];
   input().props.onChangeText("/");
   const tree = expand(render(), (type, props) => type(props));
-  const text = nodes(tree, (n) => typeof n.props?.children === "string" && n.props.children.includes("running or waiting"));
-  assert.ok(text.length, "slash should render the no-Worker hint");
+  const text = nodes(tree, (n) => typeof n.props?.children === "string" && n.props.children.includes("Loading Worker commands"));
+  assert.ok(text.length, "slash should show the Worker-starting state instead of a dead-end hint");
+});
+
+test("slash command selection uses the auto-started Worker target", async () => {
+  const queryOptions = [];
+  const rpcCalls = [];
+  const catalog = { commands: [{ name: "review", description: "Review changes", argumentHint: "[path]", kind: "command" }], error: null, ticketId: "cmd-ticket", agentId: "cmd-agent", title: "Command Worker" };
+  const h = await harness("../client/chat-composer.tsx", {
+    rpc: async (input) => { rpcCalls.push(input); return catalog; },
+    useQueryHook: (options) => {
+      queryOptions.push(options);
+      return options.enabled ? { data: catalog, isPending: false } : { data: undefined, isPending: false };
+    },
+  });
+  const sent = [];
+  const render = () => expand(h.render(() => h.exports.ChatComposer({
+    theme, layout: { platform: "web", compact: false }, metrics: { bubble: { size: 15, lineHeight: 22 } },
+    hostId: "slash-auto", threadId: "thread-auto", commandWorkers: [], hint: { icon: "Route", label: "Router" },
+    draftKey: "slash-auto", disabledReason: null,
+    onSubmit: (text, workerCommand) => { sent.push([text, workerCommand]); return Promise.resolve(true); },
+  })), (fn, props) => fn(props));
+  const input = () => nodes(render(), (n) => n.type === "TextInput")[0];
+  input().props.onChangeText("/");
+  const command = () => button(render(), "review");
+  assert.ok(command(), "auto-started Worker command should be listed");
+  const latest = queryOptions.at(-1);
+  assert.equal(latest.enabled, true);
+  await latest.queryFn();
+  assert.deepEqual(JSON.parse(JSON.stringify(rpcCalls.at(-1))), { threadId: "thread-auto" });
+  command().props.onPress();
+  assert.equal(input().props.value, "/review ");
+  button(render(), "Send").props.onPress();
+  await new Promise(setImmediate);
+  assert.deepEqual(JSON.parse(JSON.stringify(sent)), [["/review", { ticketId: "cmd-ticket", agentId: "cmd-agent" }]]);
+});
+
+test("new conversation slash catalog is lazy and the selected command carries its prepared thread", async () => {
+  const queries = [], sent = [];
+  let loaded = false;
+  const catalog = { threadId: "prepared-thread", ticketId: "prepared-ticket", agentId: "prepared-agent", title: "Worker", commands: [{ name: "review" }], error: null };
+  const h = await harness("../client/chat-composer.tsx", {
+    useQueryHook: (options) => { queries.push(options); loaded ||= options.enabled; return { data: loaded ? catalog : undefined, isPending: !loaded }; },
+  });
+  const render = () => expand(h.render(() => h.exports.ChatComposer({
+    theme, layout: { platform: "web", compact: false }, metrics: { bubble: { size: 15, lineHeight: 22 } },
+    hostId: "new-slash", threadId: null, commandWorkers: [], hint: { icon: "Route", label: "Router" }, draftKey: "new-slash", disabledReason: null,
+    onSubmit: async (...args) => { sent.push(args); return true; },
+  })), (fn, props) => fn(props));
+  const input = () => nodes(render(), (n) => n.type === "TextInput")[0];
+  input();
+  assert.equal(queries.at(-1).enabled, false);
+  input().props.onChangeText("/");
+  assert.ok(nodes(render(), n => n.props?.children === "Direct to Worker · Worker").length);
+  button(render(), "review").props.onPress();
+  button(render(), "Send").props.onPress();
+  await new Promise(setImmediate);
+  assert.equal(sent[0][0], "/review");
+  assert.equal(sent[0][1].agentId, "prepared-agent");
+  assert.equal(sent[0][3], "prepared-thread");
+});
+
+test("new conversation command binding survives composer unmount and remount", async () => {
+  const queries = [], sent = [];
+  let catalog = { threadId: "original-thread", ticketId: "original-ticket", agentId: "original-agent", title: "Worker", commands: [{ name: "review" }], error: null };
+  const h = await harness("../client/chat-composer.tsx", {
+    useQueryHook: options => { queries.push(options); return { data: options.enabled ? catalog : undefined }; },
+  });
+  const render = () => expand(h.render(() => h.exports.ChatComposer({
+    theme, layout: { platform: "web", compact: false }, metrics: { bubble: { size: 15, lineHeight: 22 } },
+    hostId: "remount", threadId: null, commandWorkers: [], hint: { icon: "Route", label: "Router" }, draftKey: "remount-new", disabledReason: null,
+    onSubmit: async (...args) => { sent.push(args); return true; },
+  })), (fn, props) => fn(props));
+  const input = () => nodes(render(), n => n.type === "TextInput")[0];
+  input().props.onChangeText("/");
+  const originalKey = queries.at(-1).queryKey;
+  button(render(), "review").props.onPress();
+  h.remount(); catalog = undefined;
+  assert.equal(input().props.value, "/review ");
+  assert.deepEqual(queries.at(-1).queryKey, originalKey);
+  button(render(), "Send").props.onPress();
+  await new Promise(setImmediate);
+  assert.deepEqual(plain(sent[0]), ["/review", { ticketId: "original-ticket", agentId: "original-agent" }, null, "original-thread"]);
+});
+
+test("prepared draft delivery uses its conversation without a late result stealing the selected tab", async () => {
+  const response = deferred(), inputs = [];
+  const snapshot = { threads: [], tickets: [], decisions: [], triggers: [], inferenceConfigured: true, engine: {}, chatTabs: { open: [], last: null, titles: {} } };
+  const h = await harness("../client/chat-screen.tsx", { snapshot, rpc: (input) => { inputs.push(input); return response.promise; } });
+  let params = {};
+  const render = () => h.render(() => h.exports.ChatScreen({ theme, host: { id: "prepared-screen" }, layout: { platform: "web", compact: false }, params, openSettings() {} }));
+  const composer = () => nodes(render(), (n) => n.type?.name === "ChatComposer")[0];
+  render();
+  const send = composer().props.onSubmit("/review", { ticketId: "kt", agentId: "ag" }, undefined, "prepared");
+  assert.equal(inputs.at(-1).threadId, "prepared");
+  params = { threadId: "other" };
+  render(); render();
+  response.resolve({ threadId: "prepared", triggerId: "trigger" });
+  await send;
+  assert.equal(composer().props.threadId, "other");
 });
 
 test("arrow keys recall sent message history and restore an empty draft", async () => {

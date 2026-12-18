@@ -103,6 +103,7 @@ export interface WorkerLaunchEnv {
   background: boolean;
   attempt?: number;
   images?: DispatchImage[];
+  idle?: boolean;
 }
 
 type WorkspaceHandle = Awaited<ReturnType<PaseoApi["workspaces"]["create"]>>;
@@ -143,11 +144,11 @@ export async function launchWorker(paseo: PaseoApi, provider: string, ticket: Ti
         provider,
         ...(env.modeId && !piMode ? { modeId: env.modeId } : {}),
         ...(env.thinkingOptionId ? { thinkingOptionId: env.thinkingOptionId } : {}),
-        systemPrompt: WORKER_SYSTEM_PROMPT,
+        systemPrompt: env.idle ? composeWorkerPrompt(ticket, env.workingDir, env.isolation, env.instructionFiles) : WORKER_SYSTEM_PROMPT,
       },
       ...(piMode ? { env: { [PI_PERMISSION_MODE_ENV]: piMode } } : {}),
       title: ticket.title,
-      prompt: composeWorkerPrompt(ticket, env.workingDir, env.isolation, env.instructionFiles),
+      ...(env.idle ? {} : { prompt: composeWorkerPrompt(ticket, env.workingDir, env.isolation, env.instructionFiles) }),
       ...(env.images?.length ? { images: env.images.map(({ data, mimeType }) => ({ data, mimeType })) } : {}),
       labels: { [TICKET_LABEL]: ticket.id },
       metadata: { "superagent.ticketId": ticket.id, "superagent.threadId": ticket.threadId },

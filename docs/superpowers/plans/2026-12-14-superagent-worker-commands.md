@@ -78,6 +78,47 @@ ArrowUp/ArrowDown on web recall sent messages per composer draft key (last 50), 
 
 ## Verification
 
+### Follow-up: default command Worker (2026-12-18)
+
+Authorization: user chose automatic default Worker creation on `/`. Worktree `paseo-plugin-superagent-command-worker`, branch `feature/command-worker-autostart`, baseline `061f66b`. No commit/push/install/reload authorization in this follow-up.
+
+`PLAN_READY` / `PRECHECK_PASSED`: live catalog is blocked by a missing Worker in `useWorkerCommands` and `workerCommands`. Reuse `startTicket`, `launchWorker`, permission-aware `sendToWorker`, thread lifecycle and image-launch serialization. Public SDK documents idle creation without `prompt`; no placeholder turn or filesystem catalog.
+
+1. Finish idle launch and first delivery; test reuse, concurrent `/`/images, close, permissions, failure and restart. Success: no initial send/watch/report; real messages use the same Worker.
+2. Connect slash query and returned target; support unsent new conversations using a stable draft thread key. Success: type `/`, select a real advertised command, send to that exact Worker; a slow result cannot switch another conversation.
+3. Run lifecycle/client/full tests, typecheck, package dry-run and isolated browser checks. Update usage and this owner with evidence; independent review is a separate pass. No host deployment claims.
+
+Protection: original slash text, image payloads, approval checks, Router routing for normal conversations and existing pinned-target validation. No added dependencies, provider internals, configuration, fake tasks, or unrelated refactors.
+
+File budget/traceability: `server/engine.ts`, `server/workers.ts` (required idle lifecycle/reuse); `shared/model.ts`, `shared/rpc.ts` (required idle and catalog target/thread contract); `client/chat-composer.tsx`, `client/worker-commands.tsx`, `client/chat-screen.tsx` (required query/new conversation/target handling); existing lifecycle/client tests (regression evidence); locales and usage guides (changed user behavior). No separate report or second runtime path.
+
+Affected page: Superagent chat. Browser entry: isolated existing source-component harness. Check new/existing conversations, slash loading/catalog/error/retry, keyboard selection, failure draft, image attachment and delayed result after tab changes; wide/compact layouts, console/network. Mock proves UI behavior only; real provider catalog/interpretation remains host acceptance.
+
+Current implementation: an idle Worker has no initial `prompt` and keeps the normal Worker system instructions. First successful delivery records the mandate and clears `idle`; approvals and completion/recovery paths cannot settle an unassigned Worker. Commands, images and text arriving during startup share the same per-thread launch chain. Composer draft metadata preserves the draft key, prepared thread and pinned command target across tab switches. No new dependency, configuration or alternative execution path.
+
+| Check | Evidence / result |
+|---|---|
+| Full regression | `npm test`: 511 passed, 0 failed/skipped/todo |
+| Static/package gates | `npm run typecheck`, `npm run pack:check`, `git diff --check`: exit 0; no separate lint script in manifest |
+| Idle lifecycle | `tests/lifecycle.test.mjs`: concurrent catalog/image/text startup; launch failure; closed-thread cleanup; real durable cloning/reload; permission release without report; first-send failure and retry |
+| Client recovery | `tests/chat-ux-client.test.mjs`: lazy catalog, returned target/prepared thread, slow response does not steal selection, composer unmount/remount preserves draft identity and target |
+| Isolated browser | Source `ChatScreen` + actual React Query; new draft loading/catalog/keyboard, manual retry, closed menu disables query, tab-switch binding, image failure/restore/resend; wide/compact/dark; zero page/console/network errors |
+| Independent review | Separate read-only reviewer confirmed both reproduced P2 findings fixed: unassigned approval report; command binding lost across composer remount. No new blocking findings; reviewer did not execute tests |
+| Runtime boundary | No commit, push, install or reload. Real host Provider catalog/command interpretation remains unverified |
+
+Browser runner: `/home/fenghaolin/.cache/tmp/opencode/superagent-command-browser/run-autostart.mjs` with `SUPERAGENT_WORKTREE` set to this worktree. Screenshots: workspace `_sandbox/superagent-command-worker/01-loading-wide.png` through `07-restored-command-image.png`. Runner closes its browser and HTTP server; retained screenshots are acceptance evidence, not temporary artifacts.
+
+- [x] Trace changes to the automatic Worker requirement and reproduced review defects; keep unrelated routing and approval behavior unchanged.
+- [x] Verify regression, types, package contents and isolated UI; document the missing real Provider acceptance.
+- [x] Update both usage guides; preserve existing user work and avoid runtime installation or publication.
+- [x] Complete independent follow-up review; `DELIVERY_CHECK_PASSED` for source changes and local verification. Runtime installation and real Provider acceptance remain outside this authorization.
+
+### Follow-up delivery authorization (2026-12-18)
+
+User authorized committing, pushing and installing the latest plugin. Scope: commit the reviewed source changes on `feature/command-worker-autostart`, push that branch without merging `main`, point runtime ID `superagent` at this worktree and reload the plugin without restarting the daemon. Preserve plugin settings and state; do not remove the installation. Fresh pre-commit `npm test`: 511 passed, zero failures/skips; `npm run typecheck`: exit 0. Installation results are recorded in the workspace Topic after execution, not predicted here.
+
+### Historical verification: original command implementation
+
 Delivered on branch `fix/superagent-reliability`, commit `5911f31`, pushed.
 
 - `npm test` → 462 pass / 0 fail.

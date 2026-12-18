@@ -116,7 +116,7 @@ export const TicketSchema = z.object({
   branchName: z.string().nullish(), profile: z.string().nullish(), provider: z.string().nullish(), startedAt: z.string().nullish(),
   attempts: z.number().int().nonnegative().default(0), subscribed: z.boolean().default(true), follows: z.array(z.string()).default([]),
   archivedAt: z.string().nullish(),
-  speculative: z.boolean().default(false), report: z.string().nullish(), lastError: z.string().nullish(),
+  speculative: z.boolean().default(false), idle: z.boolean().optional(), report: z.string().nullish(), lastError: z.string().nullish(),
   attemptHistory: z.array(TicketAttemptSchema).optional().default([]),
   createdAt: z.string(), updatedAt: z.string(),
 });

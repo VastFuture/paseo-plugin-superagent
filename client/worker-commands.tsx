@@ -18,12 +18,12 @@ export function filterCommands(commands: readonly ProviderCommand[], filter: str
   return matches.sort((a, b) => Number(!a.name.toLowerCase().startsWith(query)) - Number(!b.name.toLowerCase().startsWith(query)));
 }
 
-export function useWorkerCommands(hostId: string, threadId: string, worker?: CommandWorker) {
+export function useWorkerCommands(hostId: string, threadId: string | null, worker: CommandWorker | undefined, enabled: boolean, threadKey: string) {
   const fetchCommands = useRpc(superagentWorkerCommandsRpc);
   return useQuery({
-    queryKey: ["superagent", "worker-commands", hostId, threadId, worker?.id],
-    queryFn: () => fetchCommands({ threadId, ticketId: worker!.id, agentId: worker!.workerAgentId }),
-    enabled: Boolean(worker), staleTime: 60_000, retry: 1,
+    queryKey: ["superagent", "worker-commands", hostId, threadId ?? threadKey, worker?.id, worker?.workerAgentId],
+    queryFn: () => fetchCommands({ ...(threadId ? { threadId } : { threadKey }), ...(worker ? { ticketId: worker.id, agentId: worker.workerAgentId } : {}) }),
+    enabled, staleTime: 60_000, retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false,
   });
 }
 
@@ -38,7 +38,6 @@ export function WorkerCommands({ worker, visible, filter, activeIndex, loading, 
   const tokens = chatTokens(theme);
   const hint = (text: string) => <Text numberOfLines={2} style={{ paddingHorizontal: space.md, paddingVertical: space.sm, color: muted, fontSize: TYPE.caption.size, lineHeight: TYPE.caption.lineHeight }}>{text}</Text>;
   const body = () => {
-    if (!worker) return hint(t("chat.commands.none"));
     if (loading) return <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.md, paddingVertical: space.sm }}><Loading /><Text style={{ color: muted, fontSize: TYPE.caption.size }}>{t("chat.commands.loading")}</Text></View>;
     if (error) return (
       <View style={{ gap: space.sm, paddingHorizontal: space.md, paddingVertical: space.sm }}>
@@ -46,6 +45,7 @@ export function WorkerCommands({ worker, visible, filter, activeIndex, loading, 
         <Button theme={theme} size="xs" variant="outline" label={t("chat.commands.retry")} onPress={onRetry} />
       </View>
     );
+    if (!worker) return hint(t("chat.commands.none"));
     if (!visible.length) return hint(filter.trim() ? t("chat.commands.noMatch") : t("chat.commands.empty"));
     return (
       <ScrollView style={{ maxHeight: 240 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator>

@@ -103,14 +103,14 @@ export function ChatScreen(props: ChatScreenProps) {
   }, [detailData, snapshot, thread, tickets, t]);
 
   const dispatch = useRpc(superagentDispatchRpc), resend = useRpc(superagentResendTriggerRpc), unsubscribe = useRpc(superagentUnsubscribeRpc), queryClient = useQueryClient(), toast = useToast();
-  const submit = async (text: string, workerCommand?: WorkerCommandTarget, images?: DispatchImage[]): Promise<boolean> => {
-    const target = threadId;
+  const submit = async (text: string, workerCommand?: WorkerCommandTarget, images?: DispatchImage[], preparedThreadId?: string): Promise<boolean> => {
+    const target = threadId ?? preparedThreadId ?? null;
     const id = ++pendingId.current;
     setPending((current) => [...current, { id, text, threadId: target, triggerId: null }]);
     try {
       const res = await dispatch({ task: text, ...(target ? { threadId: target } : {}), ...(workerCommand ? { workerCommand } : {}), ...(images?.length ? { images } : {}) });
       setPending((current) => current.map((item) => item.id === id ? { ...item, threadId: res.threadId, triggerId: res.triggerId } : item));
-      if (!target) {
+      if (!threadId) {
         updateTabs((cur) => openChatTab(cur, res.threadId, false));
         setSelected((cur) => (cur === null ? res.threadId : cur));
       }

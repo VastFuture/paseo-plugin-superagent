@@ -4,7 +4,7 @@ import type { PluginHostProps } from "@getpaseo/plugin/client";
 import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
 import type { Tone } from "../shared/labels";
 import { TYPE, mix } from "../shared/design";
-import type { WorkerCommandTarget } from "../shared/model";
+import { newId, type WorkerCommandTarget } from "../shared/model";
 import type { ChatMetrics } from "./chat-messages";
 import { pickWebImages, readWebHistory, readWebSendShortcut, subscribeWebImagePaste, writeWebHistory, type PickedImage } from "./web";
 import { chatTokens, HAIRLINE, radius, space, toneColor, WEB_TRANSITION, withAlpha, type Theme } from "./ui";
@@ -17,6 +17,7 @@ const MAX_IMAGES = 4;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_TOTAL_IMAGE_BYTES = 20 * 1024 * 1024;
 const drafts = new Map<string, string>();
+const commandDrafts = new Map<string, { key: string; requested: boolean; target: WorkerCommandTarget | null; threadId?: string }>();
 const failedDrafts = new Map<string, { text: string; workerCommand: WorkerCommandTarget | null; images?: PickedImage[] }>();
 const sentHistory = new Map<string, string[]>();
 const historyFor = (key: string): string[] => {
@@ -37,17 +38,23 @@ export interface ComposerHint { icon: string; label: string; tone?: Tone }
 export function ChatComposer({ theme, layout, metrics, placeholder, hint, disabledReason, draftKey, hostId, threadId, commandWorkers, onSubmit }: {
   theme: Theme; layout: PluginHostProps["layout"]; metrics: ChatMetrics; placeholder: string;
   hint: ComposerHint; disabledReason: string | null; draftKey: string; hostId: string; threadId: string | null;
-  commandWorkers?: readonly CommandWorker[]; onSubmit(text: string, workerCommand?: WorkerCommandTarget, images?: PickedImage[]): Promise<boolean>;
+  commandWorkers?: readonly CommandWorker[]; onSubmit(text: string, workerCommand?: WorkerCommandTarget, images?: PickedImage[], preparedThreadId?: string): Promise<boolean>;
 }) {
   const t = useT();
   const workers = commandWorkers ?? [];
+  const [commandDraft] = useState(() => {
+    const saved = commandDrafts.get(draftKey) ?? { key: newId("draft"), requested: false, target: null };
+    commandDrafts.set(draftKey, saved);
+    return saved;
+  });
   const [text, setTextState] = useState(() => drafts.get(draftKey) ?? "");
-  const [workerCommand, setWorkerCommand] = useState<WorkerCommandTarget | null>(null);
+  const [workerCommand, setWorkerCommandState] = useState<WorkerCommandTarget | null>(commandDraft.target);
+  const setWorkerCommand = (target: WorkerCommandTarget | null) => { commandDraft.target = target; setWorkerCommandState(target); };
   const [images, setImages] = useState<PickedImage[]>([]);
   const [imageError, setImageError] = useState<string | null>(null);
-  const commandToken = useRef("");
   // Only the leading token is meaningful: argument edits must not drop a pinned Worker.
   const tokenOf = (value: string) => (value.startsWith("/") ? value.slice(1).split(" ")[0] : "");
+  const commandToken = useRef(tokenOf(text));
   const setText = (val: string) => {
     const token = tokenOf(val);
     if (token !== commandToken.current) setWorkerCommand(null);
@@ -70,16 +77,18 @@ export function ChatComposer({ theme, layout, metrics, placeholder, hint, disabl
   const resetHistory = () => { setHistoryIndex(-1); historyDraft.current = ""; };
   const [slashActive, setSlashActive] = useState(0);
   const [slashDismissed, setSlashDismissed] = useState(false);
-  const changeText = (val: string) => { resetHistory(); setSlashDismissed(false); setSlashActive(0); setText(val); };
   const web = layout.platform === "web";
   const fullwidthSlash = String.fromCharCode(0xFF0F);
+  const changeText = (val: string) => { resetHistory(); setSlashDismissed(false); setSlashActive(0); setText(val); if (val.startsWith("/") || val.startsWith(fullwidthSlash)) commandDraft.requested = true; };
   const rawSlash = text.startsWith("/") || text.startsWith(fullwidthSlash);
   const slashAfter = rawSlash ? text.slice(1) : "";
   const slashQuery = rawSlash && !/\s/.test(slashAfter) ? slashAfter : null;
-  const commandWorker = workers[0];
-  const commandQuery = useWorkerCommands(hostId, threadId ?? "", commandWorker);
-  const filteredCommands = slashQuery === null ? [] : filterCommands(commandQuery.data?.commands ?? [], slashQuery);
   const slashOpen = slashQuery !== null && !slashDismissed;
+  const commandQuery = useWorkerCommands(hostId, threadId, workers[0], slashOpen && !disabledReason, commandDraft.key);
+  const catalog = commandQuery.data;
+  useEffect(() => { if (catalog?.threadId) commandDraft.threadId = catalog.threadId; }, [catalog?.threadId, commandDraft]);
+  const commandWorker = catalog?.ticketId && catalog.agentId ? { id: catalog.ticketId, title: catalog.title ?? "Worker", workerAgentId: catalog.agentId } : workers[0];
+  const filteredCommands = slashQuery === null ? [] : filterCommands(commandQuery.data?.commands ?? [], slashQuery);
   const commandsLoading = commandQuery.isPending === true || (!commandQuery.data && !commandQuery.isError);
   const commandsError = commandQuery.isError ? String(commandQuery.error ?? "") : commandQuery.data?.error ?? null;
   const chooseCommand = (worker: CommandWorker, command: string) => {
@@ -124,8 +133,16 @@ export function ChatComposer({ theme, layout, metrics, placeholder, hint, disabl
     setImageError(null);
     resetHistory();
     try {
-      const ok = await onSubmit(value, target ?? undefined, pending.length ? pending : undefined);
+      let preparedThreadId = !threadId ? catalog?.threadId ?? commandDraft.threadId : undefined;
+      if (!threadId && commandDraft.requested && !preparedThreadId) {
+        const result = await commandQuery.refetch({ cancelRefetch: false });
+        if (!result.data?.threadId || result.error) { setFailed({ text: value, workerCommand: target, ...(pending.length ? { images: pending } : {}) }); return; }
+        preparedThreadId = result.data.threadId;
+        commandDraft.threadId = preparedThreadId;
+      }
+      const ok = await onSubmit(value, target ?? undefined, pending.length ? pending : undefined, preparedThreadId);
       if (ok) {
+        commandDrafts.delete(draftKey);
         const list = historyFor(draftKey);
         if (list[list.length - 1] !== value) list.push(value);
         const trimmed = list.slice(-HISTORY_LIMIT);
@@ -189,7 +206,9 @@ export function ChatComposer({ theme, layout, metrics, placeholder, hint, disabl
     void send();
   };
 
-  const status = disabledReason ? { icon: "TriangleAlert", label: disabledReason, tone: "warning" as Tone } : hint;
+  const preparedHint = !threadId && catalog?.threadId && commandWorker
+    ? { icon: "CornerDownRight", label: t("chat.hint.direct", { title: commandWorker.title }) } : hint;
+  const status = disabledReason ? { icon: "TriangleAlert", label: disabledReason, tone: "warning" as Tone } : preparedHint;
   const statusColor = status.tone && status.tone !== "default" ? toneColor(status.tone, theme) : theme.colors.foregroundMuted;
   const inputFont = { fontSize: metrics.bubble.size, lineHeight: metrics.bubble.lineHeight };
   const tokens = chatTokens(theme);

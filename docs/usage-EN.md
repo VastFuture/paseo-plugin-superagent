@@ -18,6 +18,12 @@ Each evaluation includes saved constraints, append-only history stubs (kept up t
 6. **Viewing results**: the latest Router replies and Worker reports are persisted with the thread, so they remain visible in the conversation after the thread is closed and the Worker session reclaimed; old data is restored from the retained decisions/reports. New reports store the original text, while the Router's evaluation input is still truncated within the existing budget. The chat page reads the latest 120 triggers and decisions of a thread at a time; earlier records are not shown.
 7. **Sidebar status**: to the left of Superagent is a fixed Network icon that follows the Paseo theme colors. To the right of the label, a "blue dot + number" shows the number of running Workers (it uses the same geometry as the count in better-paseo's "Tasks" row, aligned vertically between the two rows; the number scales with Paseo's interface font size), with the blue dot having a spinning halo; a "green dot + number" shows the number of Workers that completed this round and are on standby. When either count is 0 its dot and number are hidden, and when both are 0 or the status is unavailable, no counts are shown on the right. It updates live from the current Worker sessions; reclaimed sessions are not accumulated into the completed count, and queued tasks that have not started are not counted as running Workers. With the system's reduce-motion setting on, the halo stays still. When no Worker is running or on standby, a blue ring indicates Router evaluation and a red dot indicates evaluation errors on threads with pending triggers.
 
+## Skills and commands
+
+Type `/` to load the Worker's advertised skills and commands. If no Worker is available, Superagent starts a default idle Worker, including in an unsent new conversation. Opening the menu sends no placeholder task and produces no task report. Model, directory and isolation use the execution settings.
+
+Selecting a command pins its receiving Worker; Send preserves the original command text and may include images. Follow-ups use the same Worker. Retry catalog errors and resolve pending permissions or questions as usual. Closing the menu does not close the Worker; existing idle-retirement settings apply. Catalog contents and command interpretation depend on the actual Provider.
+
 ## Image messages
 
 The Web composer accepts selected or pasted images with accompanying text: up to four images, 10 MiB per image and 20 MiB in total.

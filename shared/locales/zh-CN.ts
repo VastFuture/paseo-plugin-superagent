@@ -59,7 +59,7 @@ export const zhCN: Translation<typeof en> = {
     sidebar: { show: "显示侧栏", hide: "收起侧栏", open: "任务、对话与状态", },
     composer: { placeholderReply: "继续对话…", placeholderNew: "描述要交给 Superagent 的任务…", inputA11y: "发送给 Superagent 的消息", send: "发送", attachImage: "添加图片", removeImage: "移除图片", imagesOnly: "仅支持图片文件", imageLimit: "每条消息最多 {{count}} 张图片", imageTooLarge: "每张图片不能超过 {{size}}", imageTotal: "图片总计不能超过 {{size}}", },
     commands: {
-      loading: "正在读取 Worker 命令…", empty: "这个 Worker 在此没有可用的命令。", none: "当前会话没有正在运行或等待的 Worker 来接收命令。",
+      loading: "正在读取 Worker 命令…", empty: "这个 Worker 在此没有可用的命令。", none: "输入 / 启动默认 Worker，读取技能和命令。",
       error: "无法读取 Worker 命令：{{error}}", retry: "重试", target: "Worker：{{title}}", choose: "选择一条命令以固定到该 Worker。",
       noMatch: "没有匹配的命令", keys: "↑↓ 选择 · Enter 插入 · Esc 关闭", skill: "技能",
     },

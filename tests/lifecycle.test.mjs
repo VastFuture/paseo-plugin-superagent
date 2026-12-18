@@ -261,7 +261,292 @@ function fixture(t, status = "running", subscribed = true) {
 test("Worker command catalog uses the associated live session and preserves unclassified commands", async (t) => {
   const { engine, controls } = fixture(t);
   const result = await engine.workerCommands({ threadId: "thread", ticketId: "ticket", agentId: "worker" });
-  assert.deepEqual(result, await controls.commands());
+  assert.deepEqual(result, { ...await controls.commands(), ticketId: "ticket", agentId: "worker", title: "test", threadId: "thread" });
+});
+
+test("command catalog without a live Worker starts one idle Worker and returns its target", async t => {
+  const f = fixture(t, "completed");
+  f.state.tickets.length = 0;
+  const result = await f.engine.workerCommands({ threadId: "thread" });
+  assert.equal(result.agentId, "new-worker");
+  assert.equal(result.title, "test");
+  assert.ok(result.ticketId);
+  assert.ok(result.commands.some((command) => command.name === "review"));
+  const ticket = f.state.tickets.find((entry) => entry.id === result.ticketId);
+  assert.equal(ticket.status, "waiting");
+  assert.equal(ticket.workerAgentId, "new-worker");
+  assert.equal(ticket.idle, true);
+  assert.equal(f.calls.workerCreates.length, 1);
+  assert.equal(f.calls.workerCreates[0].prompt, undefined);
+  assert.deepEqual(f.calls.watches, []);
+  const sent = await f.engine.dispatch({ threadId: "thread", task: "/review now", workerCommand: { ticketId: result.ticketId, agentId: result.agentId } });
+  assert.equal(sent.directDelivered, true);
+  assert.equal(f.calls.sends[0].id, "new-worker");
+  assert.equal(f.calls.sends[0].text, "/review now");
+  assert.equal(f.state.tickets.find((entry) => entry.id === result.ticketId).status, "running");
+  assert.equal(f.state.tickets.find((entry) => entry.id === result.ticketId).idle, false);
+  assert.equal(f.state.tickets.find((entry) => entry.id === result.ticketId).mandate, "/review now");
+  assert.deepEqual(f.calls.watches, ["new-worker"]);
+  assert.deepEqual(f.calls.evals, []);
+});
+
+test("command catalog reuses a live Worker without creating another", async t => {
+  const f = fixture(t, "running");
+  const result = await f.engine.workerCommands({ threadId: "thread" });
+  assert.equal(result.ticketId, "ticket");
+  assert.equal(result.agentId, "worker");
+  assert.equal(f.calls.workerCreates.length, 0);
+  assert.equal(f.state.tickets.length, 1);
+});
+
+test("command catalog creates one unsent draft conversation and reuses it for images", async t => {
+  const f = fixture(t, "completed");
+  f.state.tickets.length = 0;
+  const [a, b] = await Promise.all([
+    f.engine.workerCommands({ threadKey: "draft-test" }),
+    f.engine.workerCommands({ threadKey: "draft-test" }),
+  ]);
+  assert.equal(a.threadId, b.threadId);
+  assert.equal(a.ticketId, b.ticketId);
+  assert.equal(f.state.threads.filter((th) => th.key === "draft-test").length, 1);
+  assert.equal(f.state.triggers.length, 0);
+  assert.equal(f.calls.workerCreates.length, 1);
+  await f.engine.dispatch({ threadId: a.threadId, task: "look", images: [{ data: "aGVsbG8=", mimeType: "image/png" }] });
+  assert.equal(f.calls.workerCreates.length, 1);
+  assert.equal(f.calls.sends[0].id, a.agentId);
+});
+
+test("closing a conversation during command Worker creation retires its late Worker", async t => {
+  const f = fixture(t, "completed");
+  f.state.tickets.length = 0;
+  const launch = deferred();
+  f.controls.createAgent = () => launch.promise;
+  const commands = f.engine.workerCommands({ threadId: "thread" });
+  const rejected = assert.rejects(commands, /no longer available/);
+  await until(() => f.calls.workerCreates.length === 1);
+  await f.engine.closeThread("thread");
+  launch.resolve({ id: "late-command-worker" });
+  await rejected;
+  assert.ok(f.calls.archives.includes("late-command-worker"));
+  assert.equal(f.state.threads[0].state, "closed");
+  assert.equal(f.state.triggers.length, 0);
+  assert.deepEqual(f.calls.watches, []);
+});
+
+test("idle command Worker stays idle through recovery and permissions block its first send", async t => {
+  const f = fixture(t, "completed");
+  f.state.tickets.length = 0;
+  const catalog = await f.engine.workerCommands({ threadId: "thread" });
+  f.controls.sessionStatuses.set(catalog.agentId, "idle");
+  await f.engine.recover();
+  assert.equal(f.state.tickets[0].status, "waiting");
+  assert.equal(f.state.triggers.length, 0);
+  assert.deepEqual(f.calls.watches, []);
+  f.controls.pendingPermissions.set(catalog.agentId, [{ id: "request", kind: "tool", name: "Shell", input: {} }]);
+  await assert.rejects(() => f.engine.dispatch({ threadId: "thread", task: "/review", workerCommand: { ticketId: catalog.ticketId, agentId: catalog.agentId } }), /awaiting input/);
+  assert.equal(f.calls.sends.length, 0);
+  assert.equal(f.state.tickets[0].idle, true);
+  f.controls.pendingPermissions.set(catalog.agentId, []);
+  await f.engine.workerPermissionResolved(catalog.agentId, { requestId: "request", resolution: { behavior: "allow" } });
+  await f.engine.reconcile();
+  assert.equal(f.state.tickets[0].status, "waiting");
+  assert.equal(f.state.tickets[0].idle, true);
+  assert.equal(f.state.tickets[0].report, null);
+  assert.equal(f.state.triggers.some(trigger => trigger.kind === "report"), false);
+  assert.deepEqual(f.calls.watches, []);
+  assert.deepEqual(f.calls.evals, []);
+});
+
+test("recovery does not watch or settle a legacy running idle command Worker", async t => {
+  for (const report of [null, "historical report"]) {
+    const f = fixture(t, "running");
+    Object.assign(f.ticket, { idle: true, mandate: "", report, startedAt: new Date().toISOString() });
+    f.controls.sessionStatuses.set("worker", "idle");
+    let harvested = 0;
+    f.controls.timeline = async () => {
+      harvested++;
+      return { entries: report ? [{ seqStart: 1, item: { type: "assistant_message", text: report } }] : [] };
+    };
+    await f.engine.recover();
+    await f.engine.reconcile();
+    assert.equal(f.ticket.idle, true);
+    assert.equal(f.ticket.report, report);
+    assert.equal(harvested, 0);
+    assert.equal(f.state.triggers.some(trigger => trigger.kind === "report"), false);
+    assert.deepEqual(f.calls.watches, []);
+    assert.deepEqual(f.calls.evals, []);
+  }
+});
+
+test("command catalog failure retries reuse its idle Worker without another launch", async t => {
+  const f = fixture(t, "completed");
+  f.state.tickets.length = 0;
+  f.controls.commands = async () => ({ commands: [], error: "catalog unavailable" });
+  const failed = await f.engine.workerCommands({ threadId: "thread" });
+  assert.equal(failed.error, "catalog unavailable");
+  f.controls.commands = async () => ({ commands: [{ name: "review" }], error: null });
+  const retried = await f.engine.workerCommands({ threadId: "thread" });
+  assert.equal(failed.agentId, retried.agentId);
+  assert.equal(retried.commands[0].name, "review");
+  assert.equal(f.calls.workerCreates.length, 1);
+});
+
+test("an image arriving during command Worker creation waits and uses that Worker", async t => {
+  const f = fixture(t, "completed");
+  f.state.tickets.length = 0;
+  const launch = deferred();
+  f.controls.createAgent = () => launch.promise;
+  const commands = f.engine.workerCommands({ threadId: "thread" });
+  await until(() => f.calls.workerCreates.length === 1);
+  const image = f.engine.dispatch({ threadId: "thread", task: "look", images: [{ data: "aGVsbG8=", mimeType: "image/png" }] });
+  await setImmediate();
+  assert.equal(f.calls.sends.length, 0);
+  launch.resolve({ id: "command-image-worker" });
+  const catalog = await commands;
+  assert.equal((await image).directDelivered, true);
+  assert.equal(f.calls.workerCreates.length, 1);
+  assert.equal(f.calls.sends[0].id, catalog.agentId);
+});
+
+test("ordinary messages wait for a command Worker launch instead of reaching Router", async t => {
+  const f = fixture(t, "completed");
+  f.state.tickets.length = 0;
+  const launch = deferred();
+  f.controls.createAgent = () => launch.promise;
+  const catalog = f.engine.workerCommands({ threadId: "thread" });
+  await until(() => f.calls.workerCreates.length === 1);
+  const message = f.engine.dispatch({ threadId: "thread", task: "real task" });
+  await setImmediate();
+  assert.deepEqual(f.calls.evals, []);
+  launch.resolve({ id: "command-text-worker" });
+  await catalog;
+  assert.equal((await message).directDelivered, true);
+  assert.equal(f.calls.sends[0].id, "command-text-worker");
+  assert.equal(f.state.tickets[0].mandate, "real task");
+  assert.equal(f.state.tickets[0].idle, false);
+});
+
+test("failed first command delivery keeps the Worker idle for an explicit retry", async t => {
+  const f = fixture(t, "completed");
+  f.state.tickets.length = 0;
+  const target = await f.engine.workerCommands({ threadId: "thread" });
+  f.controls.send = async () => { throw new Error("offline"); };
+  const input = { threadId: "thread", task: "/review", workerCommand: { ticketId: target.ticketId, agentId: target.agentId } };
+  await assert.rejects(() => f.engine.dispatch(input), /offline/);
+  assert.equal(f.state.tickets[0].idle, true);
+  assert.equal(f.state.tickets[0].mandate, "");
+  assert.equal(f.state.tickets[0].status, "waiting");
+  assert.deepEqual(f.calls.watches, []);
+  f.controls.send = async () => {};
+  await f.engine.dispatch(input);
+  assert.equal(f.state.tickets[0].idle, false);
+  assert.equal(f.calls.workerCreates.length, 1);
+});
+
+test("concurrent command catalog requests start only one idle Worker", async t => {
+  const f = fixture(t, "completed");
+  f.state.tickets.length = 0;
+  const launch = deferred();
+  f.controls.createAgent = async () => launch.promise;
+  const first = f.engine.workerCommands({ threadId: "thread" });
+  const second = f.engine.workerCommands({ threadId: "thread" });
+  await until(() => f.calls.workerCreates.length === 1);
+  assert.equal(f.state.tickets.length, 1);
+  launch.resolve({ id: "command-worker" });
+  const [a, b] = await Promise.all([first, second]);
+  assert.equal(a.ticketId, b.ticketId);
+  assert.equal(a.agentId, "command-worker");
+  assert.equal(f.calls.workerCreates.length, 1);
+  assert.equal(f.state.tickets[0].idle, true);
+});
+
+test("command catalog waits for an in-flight image Worker launch and reuses it", async t => {
+  const f = fixture(t, "completed");
+  f.state.tickets.length = 0;
+  const launch = deferred();
+  f.controls.createAgent = async () => launch.promise;
+  const imageDispatch = f.engine.dispatch({ threadId: "thread", task: "look", images: [{ data: "aGVsbG8=", mimeType: "image/png" }] });
+  await until(() => f.calls.workerCreates.length === 1);
+  let resolved = false;
+  const commands = f.engine.workerCommands({ threadId: "thread" }).then((result) => { resolved = true; return result; });
+  await setImmediate();
+  assert.equal(resolved, false);
+  assert.equal(f.calls.workerCreates.length, 1);
+  launch.resolve({ id: "image-worker" });
+  await imageDispatch;
+  const result = await commands;
+  assert.equal(result.agentId, "image-worker");
+  assert.equal(f.state.tickets.length, 1);
+  assert.equal(f.calls.workerCreates.length, 1);
+});
+
+test("image dispatch uses an idle Worker started for commands", async t => {
+  const f = fixture(t, "completed");
+  f.state.tickets.length = 0;
+  const catalog = await f.engine.workerCommands({ threadId: "thread" });
+  const result = await f.engine.dispatch({ threadId: "thread", task: "look", images: [{ data: "aGVsbG8=", mimeType: "image/png" }] });
+  assert.equal(result.directDelivered, true);
+  assert.equal(catalog.agentId, "new-worker");
+  assert.equal(f.calls.sends[0].id, "new-worker");
+  assert.equal(f.calls.workerCreates.length, 1);
+});
+
+test("command catalog launch failure is observable without Router fallback", async t => {
+  const f = fixture(t, "completed");
+  f.state.tickets.length = 0;
+  f.values.maxTicketAttempts = 0;
+  f.controls.createAgent = async () => { throw new Error("idle launch failed"); };
+  await assert.rejects(() => f.engine.workerCommands({ threadId: "thread" }), /idle launch failed/);
+  assert.equal(f.state.tickets[0].status, "failed");
+  assert.equal(f.state.triggers.length, 0);
+  assert.deepEqual(f.calls.evals, []);
+});
+
+test("watchdog cannot take over a newly persisted command Worker launch", async t => {
+  const f = fixture(t, "completed");
+  f.state.tickets.length = 0;
+  f.store.durableUpdate = async (mutate) => { mutate(f.state); await f.engine.reconcile(); };
+  const catalog = await f.engine.workerCommands({ threadId: "thread" });
+  assert.equal(catalog.agentId, "new-worker");
+  assert.equal(f.calls.workerCreates.length, 1);
+  assert.equal(f.state.tickets[0].status, "waiting");
+});
+
+test("command Worker startup survives real durable cloning and reload without a fake report", async t => {
+  const f = fixture(t, "completed");
+  const home = mkdtempSync(join(process.env.HOME, ".cache/tmp/opencode/superagent-command-store-"));
+  const previous = process.env.PASEO_HOME;
+  process.env.PASEO_HOME = home;
+  try {
+    const store = new SuperagentStore();
+    await store.update(next => Object.assign(next, structuredClone(f.state)));
+    f.engine.store = store;
+    const catalog = await f.engine.workerCommands({ threadKey: "durable-draft" });
+    await store.flush();
+    f.engine.store = new SuperagentStore();
+    f.controls.sessionStatuses.set(catalog.agentId, "idle");
+    await f.engine.recover();
+    const restored = f.engine.store.get();
+    const ticket = restored.tickets.find(k => k.id === catalog.ticketId);
+    assert.equal(ticket.idle, true);
+    assert.equal(ticket.status, "waiting");
+    assert.equal(restored.triggers.length, 0);
+    assert.equal((await f.engine.workerCommands({ threadId: catalog.threadId })).agentId, catalog.agentId);
+    assert.equal(f.calls.workerCreates.length, 1);
+  } finally {
+    await f.engine.stop();
+    if (previous === undefined) delete process.env.PASEO_HOME; else process.env.PASEO_HOME = previous;
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("command catalog reopens a closed conversation while starting its idle Worker", async t => {
+  const f = fixture(t, "completed");
+  f.state.tickets.length = 0;
+  f.state.threads[0].state = "closed";
+  const result = await f.engine.workerCommands({ threadId: "thread" });
+  assert.equal(f.state.threads[0].state, "active");
+  assert.equal(f.state.tickets.find((entry) => entry.id === result.ticketId).status, "waiting");
 });
 
 test("selected slash command reaches only its pinned Worker as original text without Router evaluation", async (t) => {

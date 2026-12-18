@@ -9,7 +9,7 @@ import type { RpcInput } from "@getpaseo/plugin";
 import type { PluginNotifications, PluginSettings, PluginTurnOutcome } from "@getpaseo/plugin/server";
 import type { superagentRespondToPermissionRpc } from "../shared/rpc";
 import type { SuperagentStore } from "./store";
-import { followsOf, subscribesTo } from "../shared/execution";
+import { commandTickets, followsOf, subscribesTo } from "../shared/execution";
 import { isPiProviderSelection } from "../shared/pi-modes";
 import { defaultChatTabs, pruneChatTabs, type ChatTabs } from "../shared/chat-tabs";
 import { canResendTrigger } from "../shared/chat";
@@ -130,7 +130,8 @@ export class SuperagentEngine {
   private evalFailures = new Map<string, number>(); private evalErrors = new Map<string, number>(); private actionFailures = new Map<string, number>();
   private actionChain: Promise<void> = Promise.resolve(); private deliveryChain: Promise<void> = Promise.resolve();
   private intakeChain: Promise<unknown> = Promise.resolve();
-  private imageIntakeChains = new Map<string, Promise<unknown>>();
+  private threadWorkerChains = new Map<string, Promise<unknown>>();
+  private launchingCommands = new Set<string>();
   private launchingImages = new Map<string, DispatchImage[]>();
   workingDirProbe: WorkingDirProbe = nodeWorkingDirProbe;
   private workingDirIssue: string | null = null; private workingDirCheck: { key: string; at: number } | null = null;
@@ -307,24 +308,88 @@ export class SuperagentEngine {
     return outcome;
   }
 
-  async workerCommands(input: { threadId: string; ticketId: string; agentId: string }): Promise<{ commands: ProviderCommand[]; error: string | null }> {
-    await this.assertCommandTarget(input.threadId, { ticketId: input.ticketId, agentId: input.agentId });
-    return bounded(() => this.requirePaseo().agents.ref(input.agentId).commands(), "Worker commands");
+  async workerCommands(input: { threadId?: string; threadKey?: string; ticketId?: string; agentId?: string }): Promise<{ commands: ProviderCommand[]; error: string | null; ticketId: string; agentId: string; title: string; threadId: string }> {
+    await this.store.ready;
+    let target: WorkerCommandTarget;
+    let threadId = input.threadId;
+    if (input.ticketId || input.agentId) {
+      if (!input.ticketId || !input.agentId) throw new Error("Worker command target requires both ticketId and agentId");
+      await this.assertCommandTarget(input.threadId, { ticketId: input.ticketId, agentId: input.agentId });
+      target = { ticketId: input.ticketId, agentId: input.agentId };
+    } else {
+      const ticket = await this.serializeThreadWorker(input.threadId ?? input.threadKey ?? "", async () => {
+        if (!threadId) {
+          if (!input.threadKey) throw new Error("Worker command requires a conversation or draft key");
+          const now = this.now().toISOString();
+          await this.store.durableUpdate((next) => {
+            let thread = next.threads.find((th) => th.key === input.threadKey);
+            if (!thread) {
+              thread = { id: newId("thr"), key: input.threadKey!, title: "Worker", state: "active", summary: null, createdAt: now, updatedAt: now };
+              next.threads.push(thread);
+            }
+            threadId = thread.id;
+          });
+        }
+        return this.ensureCommandWorkerOnce(threadId!);
+      });
+      target = { ticketId: ticket.id, agentId: ticket.workerAgentId! };
+    }
+    const result = await bounded(() => this.requirePaseo().agents.ref(target.agentId).commands(), "Worker commands");
+    const ticket = await this.assertCommandTarget(threadId, target);
+    return { commands: result.commands, error: result.error ?? null, ticketId: target.ticketId, agentId: target.agentId, title: ticket.title, threadId: threadId! };
+  }
+
+  private serializeThreadWorker<T>(key: string, receive: () => Promise<T>): Promise<T> {
+    const next = (this.threadWorkerChains.get(key) ?? Promise.resolve()).catch(() => {}).then(receive);
+    this.threadWorkerChains.set(key, next);
+    const release = () => { if (this.threadWorkerChains.get(key) === next) this.threadWorkerChains.delete(key); };
+    void next.then(release, release);
+    return next;
   }
 
   private serializeIntake<T>(input: DispatchInput, receive: () => Promise<T>): Promise<T> {
-    if (!input.origin && input.images?.length) {
-      const key = input.threadId ?? input.threadKey ?? "new";
-      const next = (this.imageIntakeChains.get(key) ?? Promise.resolve()).catch(() => {}).then(receive);
-      this.imageIntakeChains.set(key, next);
-      const release = () => { if (this.imageIntakeChains.get(key) === next) this.imageIntakeChains.delete(key); };
-      void next.then(release, release);
-      return next;
-    }
+    const key = input.threadId ?? input.threadKey ?? "new";
+    if (!input.origin && (input.images?.length || this.threadWorkerChains.has(key))) return this.serializeThreadWorker(key, receive);
     if (!input.origin) return receive();
     const next = this.intakeChain.then(receive);
     this.intakeChain = next.catch(() => {});
     return next;
+  }
+
+  private async ensureCommandWorkerOnce(threadId: string): Promise<Ticket> {
+    await this.store.ready;
+    const state = this.store.get();
+    const thread = state.threads.find((th) => th.id === threadId);
+    if (!thread) throw new Error("Worker command requires a conversation");
+    const existing = commandTickets(state.tickets, threadId).filter((k) => !k.retireRequested).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+    if (existing?.workerAgentId) return existing;
+    const now = new Date().toISOString();
+    const ticket: Ticket = {
+      id: newId("tkt"), threadId, title: thread.title, mandate: "", status: "pending", workerAgentId: null,
+      pendingRequests: [], workspaceId: null, ownsWorkspace: null, branchName: null, profile: null, provider: null,
+      startedAt: null, attempts: 0, attemptHistory: [], subscribed: true, follows: [], speculative: false, idle: true,
+      report: null, lastError: null, createdAt: now, updatedAt: now,
+    };
+    this.launchingCommands.add(ticket.id);
+    try {
+      await this.store.durableUpdate((next) => {
+        const target = next.threads.find((th) => th.id === threadId);
+        if (!target) throw new Error("Worker command requires a conversation");
+        if (target.state === "closed") { target.state = "active"; target.updatedAt = now; }
+        next.tickets.push(ticket);
+      });
+      await this.startTicket(ticket.id);
+      const launched = this.store.get().tickets.find((k) => k.id === ticket.id);
+      if (!launched?.workerAgentId || launched.status !== "waiting") throw new Error(launched?.lastError || "Command Worker is no longer available");
+      return launched;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      await this.store.update((next) => {
+        const k = next.tickets.find((x) => x.id === ticket.id);
+        if (k && k.status === "pending") { k.status = "failed"; k.lastError = truncate(message, 500); k.updatedAt = new Date().toISOString(); }
+      });
+      throw error;
+    } finally { this.launchingCommands.delete(ticket.id); }
   }
 
   private async assertCommandTarget(threadId: string | undefined, target: WorkerCommandTarget): Promise<Ticket> {
@@ -576,7 +641,7 @@ export class SuperagentEngine {
       if (added.length) { target.requestWaitSince = now; target.requestWaitNotifiedAt = null; }
       else if (!requests.length) { target.requestWaitSince = target.requestWaitNotifiedAt = null; }
       if (prev.length && !requests.length) target.startedAt = target.updatedAt = now;
-      if (requests.length && target.status === "waiting") target.status = "running";
+      if (requests.length && target.status === "waiting" && !target.idle) target.status = "running";
       for (const tr of next.triggers) {
         if (tr.workerRequest?.agentId === agentId && tr.status === "pending" && !requests.some((r) => r.id === tr.workerRequest?.requestId)) {
           tr.status = "filtered"; tr.note = "Worker request already resolved";
@@ -818,7 +883,11 @@ export class SuperagentEngine {
     }
     catch (error) { this.sendingWorkers.delete(ticketId); this.engineInterrupts.delete(ticketId); this.unmarkEngineTurn(ticket.workerAgentId); return { ok: false, error: error instanceof Error ? error.message : String(error) }; }
     try {
-      await this.patchTicket(ticketId, (k) => { check(); if (k.status === "waiting") { k.status = "running"; k.startedAt = k.updatedAt = new Date().toISOString(); k.lastError = null; } });
+      await this.patchTicket(ticketId, (k) => {
+        check();
+        if (k.idle) { k.idle = false; k.mandate = text; }
+        if (k.status === "waiting") { k.status = "running"; k.startedAt = k.updatedAt = new Date().toISOString(); k.lastError = null; }
+      });
     } finally { this.sendingWorkers.delete(ticketId); }
     if (this.store.get().tickets.find((k) => k.id === ticketId)?.status === "running") this.watchTicket(ticketId);
     return { ok: true };
@@ -1224,6 +1293,7 @@ export class SuperagentEngine {
     const cur = this.store.get().tickets.find((k) => k.id === ticketId);
     if (!cur || cur.status !== "launching" || cur.attempts !== attempt || cur.startedAt !== now) return;
     try {
+      const idle = cur.idle === true;
       const { dir: workingDir, custom } = this.ticketWorkingDir(cur.profile);
       const issue = await this.inspectDir(workingDir);
       if (issue) throw new Error(issue);
@@ -1231,18 +1301,18 @@ export class SuperagentEngine {
         modeId, thinkingOptionId, workingDir, isolation: this.settingsValues.workerIsolation,
         instructionFiles: await this.instructionFilesFor(workingDir), background: this.settingsValues.workerBackground,
         attempt: (cur.attemptHistory ?? []).length + 1,
-        images: this.launchingImages.get(ticketId),
+        images: this.launchingImages.get(ticketId), idle,
         sharedWorkspace: this.settingsValues.workerIsolation === "shared" ? await this.sharedWorkspaceFor(workingDir, custom && cur.profile ? cur.profile : workspaceTitles(DEFAULT_WORKSPACE_TITLE)) : null,
       });
-      this.markEngineTurn(launch.agentId);
+      if (!idle) this.markEngineTurn(launch.agentId);
       let accepted = false;
       await this.patchTicket(ticketId, (k, next) => {
         if (k.status !== "launching" || k.attempts !== attempt || k.startedAt !== now || next.threads.find((th) => th.id === k.threadId)?.state !== "active") return;
-        Object.assign(k, { workerAgentId: launch.agentId, workspaceId: launch.workspaceId, ownsWorkspace: launch.ownsWorkspace, branchName: launch.branchName, status: "running", updatedAt: new Date().toISOString() });
+        Object.assign(k, { workerAgentId: launch.agentId, workspaceId: launch.workspaceId, ownsWorkspace: launch.ownsWorkspace, branchName: launch.branchName, status: idle ? "waiting" : "running", updatedAt: new Date().toISOString() });
         clearWorkerRequests(next, k);
         accepted = true;
       });
-      if (accepted) this.watchTicket(ticketId);
+      if (accepted) { if (!idle) this.watchTicket(ticketId); }
       else await retireWorker(paseo, { ...cur, workerAgentId: launch.agentId, workspaceId: launch.workspaceId, ownsWorkspace: launch.ownsWorkspace }, true);
     } catch (error) { await this.settleLaunchFailure(ticketId, error instanceof Error ? error.message : String(error), { attempt, startedAt: now }); }
   }
@@ -1257,13 +1327,13 @@ export class SuperagentEngine {
     if (!settled) return;
     const k = this.store.get().tickets.find((x) => x.id === ticketId);
     if (k?.status === "pending") await this.startTicket(ticketId).catch((e) => console.error("[superagent] ticket retry launch failed", e));
-    else if (k?.status === "failed") await this.enqueueReport(k.threadId, k, `Launch failed: ${truncate(message, 500)}`);
+    else if (k?.status === "failed" && !k.idle) await this.enqueueReport(k.threadId, k, `Launch failed: ${truncate(message, 500)}`);
   }
 
   private watchTicket(ticketId: string): void {
     if (this.watchedTickets.has(ticketId)) return;
     const k = this.store.get().tickets.find((x) => x.id === ticketId);
-    if (!k?.workerAgentId) return;
+    if (!k?.workerAgentId || k.idle) return;
     const token = Symbol(ticketId), agentId = k.workerAgentId, attempt = k.attempts;
     this.watchedTickets.set(ticketId, token);
     void this.requirePaseo().agents.ref(agentId).waitForFinish(this.settingsValues.workerTimeoutMin * 60_000).then(async (res) => {
@@ -1279,7 +1349,7 @@ export class SuperagentEngine {
 
   private async settleTicketRun(ticketId: string, failure: string | null, expectedAgentId?: string): Promise<void> {
     const paseo = this.requirePaseo(), k = this.store.get().tickets.find((x) => x.id === ticketId);
-    if (!k || (expectedAgentId && k.workerAgentId !== expectedAgentId) || !["running", "launching"].includes(k.status)) return;
+    if (!k || k.idle || (expectedAgentId && k.workerAgentId !== expectedAgentId) || !["running", "launching"].includes(k.status)) return;
     const { attempts: attempt, startedAt, workerAgentId } = k, done = failure === null;
     if (this.humanTurns.delete(ticketId)) {
       if (workerAgentId) await this.pauseHumanTurn(ticketId, workerAgentId, attempt, startedAt ?? null, done);
@@ -1541,7 +1611,7 @@ export class SuperagentEngine {
     let acted = 0;
     for (const d of state.imDeliveries) if (d.status === "pending" && !this.sendingDeliveries.has(d.id)) { acted++; void this.sendImDelivery(d.id); }
     for (const k of state.tickets) {
-      if (this.launchingImages.has(k.id)) continue;
+      if (this.launchingImages.has(k.id) || this.launchingCommands.has(k.id)) continue;
       if (k.status === "pending" && state.threads.find((th) => th.id === k.threadId)?.state === "active") { acted++; void this.startTicket(k.id).catch((e) => console.error("[superagent] pending ticket recovery failed", e)); }
       else if (k.status === "launching" && Date.now() - (k.startedAt ? Date.parse(k.startedAt) : 0) > LAUNCH_STUCK_MS) { acted++; await this.settleLaunchFailure(k.id, "launch stuck (watchdog)"); }
       else if (["running", "waiting"].includes(k.status) && k.workerAgentId) {

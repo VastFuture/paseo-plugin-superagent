@@ -52,10 +52,15 @@ export const superagentDispatchRpc = defineRpc({
 
 export const superagentWorkerCommandsRpc = defineRpc({
   name: "superagent.worker_commands",
-  input: z.object({ threadId: z.string().min(1), ticketId: z.string().min(1), agentId: z.string().min(1) }).strict(),
+  input: z.object({ threadId: z.string().min(1).optional(), threadKey: z.string().min(1).optional(), ticketId: z.string().min(1).optional(), agentId: z.string().min(1).optional() }).strict()
+    .refine((input) => Boolean(input.threadId || input.threadKey), "A conversation or draft key is required"),
   output: z.object({
     commands: z.array(ProviderCommandSchema),
     error: z.string().nullish(),
+    ticketId: z.string(),
+    agentId: z.string(),
+    title: z.string(),
+    threadId: z.string(),
   }),
 });
 
